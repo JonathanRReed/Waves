@@ -17,7 +17,6 @@ extension AppStore {
   /// time a managed app was playing behind a hidden window.
   private static let idleLevelPollInterval = Duration.seconds(1)
 
-  /// Fast only when a surface that draws meters is genuinely visible.
   private var levelPollInterval: Duration {
     liveLevelsRefcount > 0 && isUISurfaceVisible
       ? Self.fastLevelPollInterval

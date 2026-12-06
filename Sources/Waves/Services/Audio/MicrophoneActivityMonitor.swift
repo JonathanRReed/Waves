@@ -16,7 +16,6 @@ struct MicrophoneCaptureProcess: Hashable, Sendable {
   /// browser or Electron helper maps to the app the user knows. Nil for a
   /// process that does not live inside an app bundle.
   var owningAppBundlePath: String?
-  /// Bundle ID of `owningAppBundlePath`.
   var owningAppBundleID: String?
 }
 

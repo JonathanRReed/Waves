@@ -119,7 +119,6 @@ struct ControlCommandHandler {
     case failure(ControlError)
   }
 
-  /// The app a per-app mutation targets, or the failure to send instead.
   private func mutationTarget(_ request: ControlRequest) -> MutationTarget {
     guard let appID = request.app else { return .failure(.missingParameter) }
     // Never shorten an identifier into the key of a different app.

@@ -36,7 +36,6 @@ public struct Profile: Identifiable, Codable, Hashable, Sendable {
   /// the profile will change something. A pure grouping has none.
   public var carriesLevels: Bool { entries.contains(where: \.hasLevels) }
 
-  /// True when at least one member restores an EQ.
   public var carriesEqualizer: Bool { entries.contains { $0.equalizer != nil } }
 
   /// True when at least one member restores an output device.
@@ -158,10 +157,8 @@ public struct ProfileEntry: Codable, Hashable, Sendable {
     setsVolumeLevels || restoresSound
   }
 
-  /// Whether this entry restores an EQ or an output, not only levels.
   public var restoresSound: Bool { equalizer != nil || output != nil }
 
-  /// Whether this entry sets a volume, mute, or boost.
   public var setsVolumeLevels: Bool {
     desiredVolume != nil || isMuted != nil || volumeBoost != nil
   }
@@ -177,7 +174,6 @@ public struct ProfileEntry: Codable, Hashable, Sendable {
     // Validate appID length to prevent excessive memory usage
     self.appID = String(appID.prefix(256))
 
-    // Clamp desiredVolume to valid range [0.0, 1.0] when present and finite
     self.desiredVolume = desiredVolume.flatMap { $0.isFinite ? max(0.0, min(1.0, $0)) : nil }
 
     self.isMuted = isMuted

@@ -301,7 +301,6 @@ func rateLimiterRejectsNonFiniteTimeInputsWithoutCorruptingState(nonFiniteNow: D
   }
   #expect(limiter.allow(now: 0) == false)
 
-  // 2. Supply a non-finite timestamp
   #expect(limiter.allow(now: nonFiniteNow) == false)
 
   // 3. Advance to t = 1.0 and verify exact refilled count
@@ -315,7 +314,6 @@ func rateLimiterRejectsNonFiniteTimeInputsWithoutCorruptingState(nonFiniteNow: D
   }
   #expect(refilledCount == Int(ControlRateLimiter.refillPerSecond))
 
-  // 4. Test initialization with non-finite timestamp (drain & exact refill check)
   var limiterWithBadInit = ControlRateLimiter(now: nonFiniteNow)
   for _ in 0..<ControlRateLimiter.burst {
     #expect(limiterWithBadInit.allow(now: 0) == true)
@@ -348,7 +346,6 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
     }
   }
 
-  // Further request at t = 0 is rate limited
   let exhaustedDecision = admission.classify(frame, now: 0)
   guard case .failure(_, let error, _) = exhaustedDecision else {
     Issue.record("Expected rateLimited error at t=0, got \(exhaustedDecision)")
@@ -356,7 +353,6 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
   }
   #expect(error == .rateLimited)
 
-  // 2. Supply non-finite timestamp
   let nonFiniteDecision = admission.classify(frame, now: nonFiniteNow)
   guard case .failure(_, let nonFiniteError, _) = nonFiniteDecision else {
     Issue.record("Expected rateLimited failure for non-finite timestamp, got \(nonFiniteDecision)")
@@ -380,7 +376,6 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
   }
   #expect(refilledFrames == Int(ControlRateLimiter.refillPerSecond))
 
-  // 4. Also test admission initialized with non-finite timestamp (drain & exact refill)
   var badInitAdmission = ControlInboundAdmission(now: nonFiniteNow)
   for _ in 0..<ControlRateLimiter.burst {
     let decision = badInitAdmission.classify(frame, now: 0)
@@ -449,7 +444,6 @@ func inboundAdmissionByteBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteNo
     }
   }
 
-  // 11th frame exceeds byte budget at t = 0
   let byteExhausted = admission.classify(hundredByteFrame, now: 0)
   guard case .failure(_, let byteError, _) = byteExhausted else {
     Issue.record("Expected rateLimited error when byte budget exhausted, got \(byteExhausted)")
@@ -457,7 +451,6 @@ func inboundAdmissionByteBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteNo
   }
   #expect(byteError == .rateLimited)
 
-  // Non-finite timestamp rejected
   let nonFiniteDecision = admission.classify(hundredByteFrame, now: nonFiniteNow)
   guard case .failure(_, let nonFiniteError, _) = nonFiniteDecision else {
     Issue.record("Expected rateLimited error for non-finite timestamp, got \(nonFiniteDecision)")
@@ -481,7 +474,6 @@ func inboundAdmissionByteBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteNo
   }
   #expect(refilledByteFrames == 5)
 
-  // 2. Bad initialization test
   var badInitAdmission = ControlInboundAdmission(
     frameBurst: 100,
     frameRefillPerSecond: 100.0,

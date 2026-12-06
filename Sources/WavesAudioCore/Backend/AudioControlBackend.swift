@@ -23,10 +23,8 @@ public protocol AudioControlBackend: AnyObject, Sendable {
   func diagnosticsReport() async -> DiagnosticsReport
   func diagnosticsReport(reprobeCaptureAuthorization: Bool) async -> DiagnosticsReport
 
-  /// All output-capable devices currently available, for output switching.
   func availableOutputDevices() async -> [AudioDevice]
 
-  /// Sets the system default output device by its persistent UID.
   func setDefaultOutputDevice(uid: String) async throws
 
   /// Routes a specific app to a chosen output device (by UID), or nil to follow

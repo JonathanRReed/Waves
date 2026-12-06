@@ -1288,7 +1288,6 @@ func silentMaintenancePublishesDiagnosticSemanticChanges(field: String) async th
   #expect(fixture.store.session.apps.first?.muteSource == .autoConferencing)
   #expect(fixture.store.preferences.appAudioIntents[app.logicalID]?.isMuted == false)
 
-  // The call ends and automation resumes the app.
   await fixture.store.applyAutomaticConferencingTransition(isConferencingActive: false)
   #expect(fixture.store.session.apps.first?.isMuted == false)
   #expect(fixture.store.session.apps.first?.muteSource == .user)
@@ -1868,7 +1867,6 @@ private func muteState(_ store: AppStore, _ appID: String) -> (isMuted: Bool, so
   #expect(
     CallDetectionPolicy.callingAppIDs(captures: [helper], chosenAppIDs: ["name-browser"], apps: [other])
       .isEmpty)
-  // The app's own process, by PID.
   let own = MicrophoneCaptureProcess(pid: 30, reportedBundleID: nil, owningAppBundlePath: nil, owningAppBundleID: nil)
   #expect(
     CallDetectionPolicy.callingAppIDs(captures: [own], chosenAppIDs: ["name-browser"], apps: [browser])
@@ -1894,7 +1892,6 @@ private func muteState(_ store: AppStore, _ appID: String) -> (isMuted: Bool, so
   #expect(store.microphoneCall.endHoldTask == nil)
   #expect(muteState(store, "com.example.music")?.isMuted == true)
 
-  // The call ends: still muted until the hold expires.
   monitor.emit([])
   let hold = store.microphoneCall.endHoldTask
   await settleCallDetection(store)
@@ -3708,7 +3705,6 @@ private actor TransactionBackend: AudioControlBackend {
     muteLandsButIntentFailsAppIDs = appIDs
   }
 
-  /// Suspends the intent with this call number instead of the first.
   func suspendIntent(callNumber: Int) {
     suspendedIntentCallNumber = callNumber
   }
