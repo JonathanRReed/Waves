@@ -21,7 +21,6 @@ final class LevelMeterModel {
     let dt = lastTime.map { max(0, min(0.1, now - $0)) } ?? (1.0 / 60.0)
     lastTime = now
 
-    // Bar: asymmetric attack/release low-pass.
     let tau = barTarget > bar ? MeterBallistics.attack : MeterBallistics.release
     let alpha = 1 - exp(-dt / max(tau, 1e-4))
     bar += alpha * (barTarget - bar)

@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The shape a hover highlight fills behind a control.
 enum WavesHoverShape {
   /// Icon buttons and borderless menus.
   case roundedRectangle
@@ -22,7 +21,6 @@ enum WavesHoverFill {
   }
 }
 
-/// A borderless button with a quiet hover and pressed state.
 struct WavesHoverButtonStyle: ButtonStyle {
   var shape: WavesHoverShape = .roundedRectangle
 

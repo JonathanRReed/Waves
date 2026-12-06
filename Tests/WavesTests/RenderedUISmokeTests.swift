@@ -468,7 +468,6 @@ import WavesAudioCore
 
 @Test @MainActor func renderedInterfacePolishRowsInLightAndDark() async throws {
   let fixture = try await makeRenderedUIFixture()
-  // Adaptive Mix holding the music back and lifting the lecture.
   fixture.store.adaptiveGainsDBByAppID = ["music.background": -6.3, "edu.lecture": 2.2]
   fixture.store.preferences.appEqualizerSettings["music.background"] = EqualizerSettings(isEnabled: true)
   fixture.store.session.apps[0].volumeBoost = 2

@@ -496,7 +496,6 @@ struct MixerRowView: View {
       parts.append("Running app")
     }
 
-    // Show the routed device when the app is pinned to a non-default output.
     if app.targetDeviceUID != nil {
       parts.append("→ \(store.targetDevice(for: app)?.name ?? "Custom output")")
     }

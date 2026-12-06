@@ -103,7 +103,6 @@ final class WaveEngine {
   /// Eased combined energy, 0...1 — drives the sum wave's glow intensity and
   /// the crossfade against the resting hairline.
   private(set) var energy: Double = 0
-  /// Accumulated phases for the resting wave's two partials.
   private(set) var restPhases: [Double] = [0, .pi / 3]
   private(set) var time: TimeInterval = 0
   private var lastTime: TimeInterval?
@@ -412,7 +411,6 @@ struct MixedWaveformView: View {
       }
     }
 
-    // 1. Baseline — the quiet wire everything rides on, edge to edge.
     var baseline = Path()
     baseline.move(to: CGPoint(x: 0, y: midY))
     baseline.addLine(to: CGPoint(x: width, y: midY))
@@ -428,7 +426,6 @@ struct MixedWaveformView: View {
       endPoint: CGPoint(x: width, y: midY)
     )
 
-    // 2. Resting hairline + its faint halo (fades out as signal rises).
     if restMix > 0.01, restPoints.count > 1 {
       let restPath = smoothPath(through: restPoints)
       context.drawLayer { layer in
