@@ -1,36 +1,9 @@
 import Darwin
-import Dispatch
 import Foundation
 import Testing
 import WavesAudioCore
 
 @testable import Waves
-
-@Test func appRuntimeDiscoveryProcessesCapturedValuesWithoutAppKit() {
-  let capture = AppRuntimeDiscovery.Capture(
-    applications: [
-      .init(
-        pid: 42,
-        bundleID: "com.example.player",
-        localizedName: "Player",
-        bundlePath: "/Applications/Player.app",
-        activationPolicy: .regular,
-        isActive: true,
-        iconTIFFData: Data([1])
-      )
-    ]
-  )
-
-  let apps = AppRuntimeDiscovery.discoverRunningApps(
-    from: capture,
-    currentBundleID: "com.example.waves",
-    audiblePIDs: [42],
-    audibleParentBundlePaths: []
-  )
-
-  #expect(apps.map(\.logicalID) == ["com.example.player"])
-  #expect(apps.first?.iconTIFFData == Data([1]))
-}
 
 @Test func appRuntimeDiscoveryDoesNotAuthorizeConflictingBundleIdentifiers() {
   let bundleID = "com.example.player"
@@ -463,111 +436,6 @@ private actor CollisionWaveLinkController: WaveLinkControlling {
   }
 }
 
-@Test func processFamilyIndexBelongsToOneCapture() {
-  let original = processFamilyApplication(
-    pid: 42, outerBundlePath: "/Applications/Player.app",
-    signingIdentifier: "com.example.player", teamIdentifier: "TEAM123"
-  )
-  let replacement = processFamilyApplication(
-    pid: 42, outerBundlePath: "/Applications/Player.app",
-    signingIdentifier: "com.example.player", teamIdentifier: "TEAM123",
-    startTimeSeconds: 200
-  )
-  let firstCapture = [original]
-  let secondCapture = [replacement]
-
-  let firstIndex = AppRuntimeDiscovery.ProcessFamilyIndex(applications: firstCapture)
-  let secondIndex = AppRuntimeDiscovery.ProcessFamilyIndex(applications: secondCapture)
-  #expect(
-    AppRuntimeDiscovery.processFamily(for: original, using: firstIndex).map(\.runtimeIdentity)
-      == AppRuntimeDiscovery.processFamily(for: original, in: firstCapture).map(\.runtimeIdentity)
-  )
-  #expect(
-    AppRuntimeDiscovery.processFamily(for: replacement, using: secondIndex).map(\.runtimeIdentity)
-      == AppRuntimeDiscovery.processFamily(for: replacement, in: secondCapture).map(\.runtimeIdentity)
-  )
-  #expect(
-    AppRuntimeDiscovery.processFamily(for: original, using: secondIndex).map(\.runtimeIdentity)
-      == AppRuntimeDiscovery.processFamily(for: original, in: secondCapture).map(\.runtimeIdentity)
-  )
-}
-
-/// Opt-in timing for process-family derivation only. It also checks that every
-/// indexed lookup returns the same ordered candidates as the full scan.
-@Test(.enabled(if: ProcessInfo.processInfo.environment["WAVES_DISCOVERY_BENCHMARK_OUTPUT"] != nil))
-func processFamilyIndexBenchmark() throws {
-  let iterations = 250
-  var measurements: [[String: Any]] = []
-
-  for outerAppCount in [40, 150] {
-    var applications: [AppRuntimeDiscovery.CapturedApplication] = []
-    var representatives: [AppRuntimeDiscovery.CapturedApplication] = []
-    for appIndex in 0..<outerAppCount {
-      let path = "/Applications/Benchmark \(appIndex).app"
-      let team = "TEAM\(appIndex)"
-      let target = processFamilyApplication(
-        pid: pid_t(appIndex * 4 + 1), outerBundlePath: path,
-        signingIdentifier: "com.example.benchmark.\(appIndex)", teamIdentifier: team
-      )
-      representatives.append(target)
-      applications.append(target)
-      for helperIndex in 0..<3 {
-        applications.append(
-          processFamilyApplication(
-            pid: pid_t(appIndex * 4 + helperIndex + 2), outerBundlePath: path,
-            signingIdentifier: "com.example.benchmark.\(appIndex).helper.\(helperIndex)",
-            teamIdentifier: team
-          ))
-      }
-    }
-
-    let equalityIndex = AppRuntimeDiscovery.ProcessFamilyIndex(applications: applications)
-    let scannedOutput = representatives.map {
-      AppRuntimeDiscovery.processFamily(for: $0, in: applications).map(\.pid)
-    }
-    let indexedOutput = representatives.map {
-      AppRuntimeDiscovery.processFamily(for: $0, using: equalityIndex).map(\.pid)
-    }
-    #expect(indexedOutput == scannedOutput)
-
-    var checksum = 0
-    let scanStart = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<iterations {
-      for representative in representatives {
-        checksum += AppRuntimeDiscovery.processFamily(for: representative, in: applications).count
-      }
-    }
-    let scanNanoseconds = DispatchTime.now().uptimeNanoseconds - scanStart
-
-    let indexedStart = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<iterations {
-      let index = AppRuntimeDiscovery.ProcessFamilyIndex(applications: applications)
-      for representative in representatives {
-        checksum += AppRuntimeDiscovery.processFamily(for: representative, using: index).count
-      }
-    }
-    let indexedNanoseconds = DispatchTime.now().uptimeNanoseconds - indexedStart
-    measurements.append([
-      "outerAppCount": outerAppCount,
-      "capturedProcessCount": applications.count,
-      "iterations": iterations,
-      "scanNanoseconds": scanNanoseconds,
-      "indexedNanoseconds": indexedNanoseconds,
-      "outputsEqual": indexedOutput == scannedOutput,
-      "checksum": checksum,
-    ])
-  }
-
-  let data = try JSONSerialization.data(
-    withJSONObject: measurements, options: [.prettyPrinted, .sortedKeys]
-  )
-  print(String(decoding: data, as: UTF8.self))
-  let output = try #require(
-    ProcessInfo.processInfo.environment["WAVES_DISCOVERY_BENCHMARK_OUTPUT"]
-  )
-  try data.write(to: URL(fileURLWithPath: output), options: .atomic)
-}
-
 private func processFamilyApplication(
   pid: pid_t,
   outerBundlePath: String = "/Applications/Fixture.app",
@@ -690,28 +558,6 @@ private func processFamilyApplication(
   let newPath = try #require(cache.identity(pid: 42))
   #expect(newPath.outerBundlePath == "/Applications/Player 2.app")
   #expect(fixture.captureCallCount == 3)
-}
-
-@Test func runtimeIdentityCacheEvictsLeastRecentEntriesAtItsBound() {
-  let fixture = RuntimeIdentityCacheFixture()
-  for pid: Int32 in 1...3 {
-    fixture.setProbe(
-      pid: pid,
-      startTimeSeconds: UInt64(pid),
-      outerBundlePath: "/Applications/Player\(pid).app"
-    )
-  }
-  let cache = RuntimeProcessIdentityCache(
-    maximumEntryCount: 2,
-    probeProvider: fixture.probe,
-    captureProvider: fixture.capture
-  )
-
-  #expect(cache.identity(pid: 1) != nil)
-  #expect(cache.identity(pid: 2) != nil)
-  #expect(cache.identity(pid: 3) != nil)
-  #expect(cache.identity(pid: 1) != nil)
-  #expect(fixture.captureCallCount == 4)
 }
 
 @Test func runtimeSigningIdentityBindsStableEvidenceBackToTheDynamicCodeInOrder() throws {

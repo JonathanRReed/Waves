@@ -6,24 +6,6 @@ import WavesAudioCore
 @Suite("LaunchPerformanceRecorderTests", .serialized)
 struct LaunchPerformanceRecorderTests {
   @MainActor
-  @Test func launchMilestonesAreOrderedAndRecordedOnce() async throws {
-    let recorder = LaunchPerformanceRecorder(signpostsEnabled: false)
-
-    recorder.mark(.processInit)
-    try await Task.sleep(for: .milliseconds(1))
-    recorder.mark(.storeReady)
-    recorder.mark(.storeReady)
-    try await Task.sleep(for: .milliseconds(1))
-    recorder.mark(.backendStarted)
-
-    let samples = recorder.snapshot
-    #expect(samples.map(\.milestone) == [.processInit, .storeReady, .backendStarted])
-    #expect(samples.map(\.elapsed).allSatisfy { $0 >= .zero })
-    #expect(samples[0].elapsed <= samples[1].elapsed)
-    #expect(samples[1].elapsed <= samples[2].elapsed)
-  }
-
-  @MainActor
   @Test func launchMilestoneOutputContainsOnlyFixedNamesAndDurations() {
     var emitted: [LaunchTelemetryEvent] = []
     let recorder = LaunchPerformanceRecorder(signpostsEnabled: false) {

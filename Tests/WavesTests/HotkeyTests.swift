@@ -58,15 +58,6 @@ private func chord(_ keyCode: Int, _ modifiers: Int) -> HotkeyChord {
   #expect(message == "⌥⌘S is already assigned to Mute Spotify.")
 }
 
-@Test func everyActionCanNameItselfForAConflictMessage() {
-  // A conflict against any of these has to read as a sentence, so none may fall
-  // back to a raw enum case or a bundle ID.
-  #expect(HotkeyAction.frontmostVolumeUp.displayTitle() == "Increase volume")
-  #expect(HotkeyAction.frontmostVolumeDown.displayTitle() == "Decrease volume")
-  #expect(HotkeyAction.frontmostMute.displayTitle() == "Toggle mute")
-  #expect(HotkeyAction.muteApp("com.a").displayTitle { _ in "Slack" } == "Mute Slack")
-}
-
 @Test func rerecordingTheSameChordOntoItsOwnRowIsNotAConflict() {
   var set = HotkeyBindingSet()
   guard

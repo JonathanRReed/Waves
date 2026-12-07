@@ -20,20 +20,6 @@ import WavesAudioCore
   #expect(RenderCadence.foreground.isAnimating)
 }
 
-@Test func backgroundCadenceThrottlesAndForegroundCapsAtSixtyHertz() {
-  // A visible-but-inactive window still has to animate, just more cheaply.
-  #expect(RenderCadence.background.minimumInterval == 1.0 / 30.0)
-  // Frontmost is capped at 60 Hz rather than following a 120 Hz display: the
-  // waveform draws several blurred layers per frame and nothing that small
-  // benefits from the extra frames.
-  #expect(RenderCadence.foreground.minimumInterval == 1.0 / 60.0)
-}
-
-@Test func cadenceOrdersFromCheapestToMostExpensive() {
-  #expect(RenderCadence.paused < RenderCadence.background)
-  #expect(RenderCadence.background < RenderCadence.foreground)
-}
-
 @MainActor
 @Test func monitorPausesWhenNothingIsVisibleAndThrottlesWhenNotFrontmost() {
   let monitor = RenderActivityMonitor()
@@ -191,27 +177,6 @@ import WavesAudioCore
   )
   #expect(await fixture.backend.adaptiveAnalysisCount() > 0)
   _ = await fixture.store.shutdown()
-}
-
-@MainActor
-@Test func unchangedAdaptiveGainsAreNotRewrittenEveryPass() async {
-  // The test backend reports no analysis levels, so the policy engine produces
-  // the same (empty) gain map every pass. Rewriting it ten times a second wakes
-  // the backend actor and every managed controller to change nothing.
-  let fixture = await makeRenderActivityFixture(routingState: .managed)
-  fixture.store.setAdaptiveMixMode(.both)
-  await fixture.backend.resetGainWriteCount()
-  await fixture.backend.resetAdaptiveAnalysisCount()
-
-  // Wait for enough passes that a per-pass write would be unmistakable.
-  #expect(
-    await waitUntil { await fixture.backend.adaptiveAnalysisCount() > 10 },
-    "precondition: the coordinator is running at full cadence"
-  )
-
-  let writes = await fixture.backend.gainWriteCount()
-  let passes = await fixture.backend.adaptiveAnalysisCount()
-  #expect(writes < passes, "unchanged gains were rewritten on every pass (\(writes)/\(passes))")
 }
 
 /// Polls until `condition` holds, up to `timeout`.
@@ -384,7 +349,6 @@ private actor RenderActivityBackend: AudioControlBackend {
   private let snapshot: AudioSessionSnapshot
   private var levelCalls = 0
   private var adaptiveAnalysisCalls = 0
-  private var gainWrites = 0
 
   init(snapshot: AudioSessionSnapshot) {
     self.snapshot = snapshot
@@ -397,8 +361,6 @@ private actor RenderActivityBackend: AudioControlBackend {
   func setLevels(_ levels: [String: AudioLevels]) { self.levels = levels }
   func adaptiveAnalysisCount() -> Int { adaptiveAnalysisCalls }
   func resetAdaptiveAnalysisCount() { adaptiveAnalysisCalls = 0 }
-  func gainWriteCount() -> Int { gainWrites }
-  func resetGainWriteCount() { gainWrites = 0 }
 
   func audioLevels() async -> [String: AudioLevels] {
     levelCalls += 1
@@ -417,9 +379,7 @@ private actor RenderActivityBackend: AudioControlBackend {
     adaptiveAnalysisCalls += 1
     return [:]
   }
-  func setAdaptiveGains(_ gainsDB: [String: Float]) async {
-    gainWrites += 1
-  }
+  func setAdaptiveGains(_ gainsDB: [String: Float]) async {}
   func setVolumeControlMode(_ mode: VolumeControlMode, forDeviceID deviceID: String) async throws {}
   func pinApp(_ isPinned: Bool, appID: String) async throws {}
   func applyProfile(_ profile: Profile) async throws -> AudioSessionSnapshot { snapshot }

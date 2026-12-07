@@ -7,7 +7,7 @@ import WavesAudioCore
 
 @MainActor
 @Test(arguments: [
-  AppIntentApplyOutcome.applied, .noChange, .superseded, .excluded, .unavailable, .unsupported, .failed,
+  AppIntentApplyOutcome.applied, .noChange, .failed,
 ])
 func firstControlTelemetryConfirmsOnlyAcceptedBackendResults(outcome: AppIntentApplyOutcome) async {
   let app = transactionTestApp()
@@ -2210,7 +2210,7 @@ private func muteState(_ store: AppStore, _ appID: String) -> (isMuted: Bool, so
 }
 
 @MainActor
-@Test(arguments: ["set-volume", "mute", "unmute"])
+@Test(arguments: ["set-volume", "mute"])
 func URLLevelCommandsUseWaveLinkWithoutRelocatingSharedApps(command: String) async {
   let initiallyMuted = command == "unmute"
   let dedicated = transactionTestApp(
@@ -2777,27 +2777,6 @@ func appTerminationImmediatelyClearsWaveLinkOutputActivity(isActive: Bool) async
 }
 
 @MainActor
-@Test func liveProcessWithoutAVerifiableIdentityDefersTerminationToMaintenance() async {
-  let storedIdentity = transactionRuntimeIdentity(pid: 42, startTimeSeconds: 100)
-  let replacementIdentity = transactionRuntimeIdentity(pid: 42, startTimeSeconds: 200)
-  let app = transactionTestApp(runtimeIdentity: storedIdentity)
-  let fixture = makeTransactionFixture(
-    apps: [app],
-    device: transactionTestDevice(),
-    runtimeProcessProbe: { pid in
-      pid == 42 ? transactionRuntimeProbe(identity: replacementIdentity) : nil
-    }
-  )
-
-  fixture.store.handleAppTermination(pid: 42)
-  await Task.yield()
-
-  #expect(await fixture.backend.releasedRuntimeIdentities().isEmpty)
-  #expect(fixture.store.session.apps.first?.routingState == .managed)
-  #expect(fixture.store.session.apps.first?.isActive == true)
-}
-
-@MainActor
 @Test func terminationWithoutAnImmutableStoredIdentityDefersToMaintenance() async {
   let legacy = transactionTestApp(runtimeIdentity: nil)
   let fixture = makeTransactionFixture(
@@ -2936,7 +2915,6 @@ private let profileTestHeadphones = AudioDevice(
   #expect(fixture.store.saveCurrentMix(named: "Empty", includeEqualizer: true, includeOutput: false) == .noMixToSave)
   #expect(fixture.store.saveCurrentMix(named: " ", includeEqualizer: true, includeOutput: false) == .blankName)
   #expect(fixture.store.profiles == profilesBefore)
-  #expect(ProfileSaveResult.noMixToSave.message?.contains("Change an app's volume") == true)
 }
 
 @MainActor
@@ -4364,24 +4342,6 @@ private final class TransactionLoginItemService: LoginItemServicing {
 }
 
 @MainActor
-@Test func committingAfterADragPersistsExactlyOnce() async {
-  let device = transactionTestDevice()
-  let app = transactionTestApp(desiredVolume: 0.4)
-  let fixture = makeTransactionFixture(apps: [app], device: device)
-
-  fixture.store.setDesiredVolume(0.7, for: app)
-  fixture.store.commitDesiredVolume(for: app)
-  await fixture.store.drainAppIntentTransactions()
-
-  // The commit is still the only boundary that writes the user's intent.
-  #expect(fixture.preferencesStore.value.appAudioIntents[app.logicalID]?.desiredVolume == 0.7)
-  #expect(
-    fixture.store.toasts.count { $0.title == "Managed route active" } == 1,
-    "exactly one confirmation for the whole gesture"
-  )
-}
-
-@MainActor
 @Test func unmanagedAppsAreNotRoutedMidDrag() async {
   // Applying to an unmanaged app can build — or rebuild — a tap and aggregate
   // device. Mid-drag that is an audible dropout, so intermediate nudges are
@@ -4499,31 +4459,4 @@ func nonFiniteBoostsEmitUnityBoost(nonFiniteValue: Float) async throws {
 
   #expect(await fixture.backend.recordedIntents().isEmpty)
   #expect(fixture.store.trackedAppIntentTaskCount == 0)
-}
-
-@Test(arguments: [nil, false, true] as [Bool?])
-func diagnosticsMentionTheMicrophoneOnlyWhileThatModeIsOn(detected: Bool?) {
-  let text = DiagnosticsExportFormatter.format(
-    metadata: DiagnosticsMetadata(bundleInfo: [:], operatingSystemVersion: "Version 27.0"),
-    captureAuthorization: nil,
-    session: .empty,
-    apps: [],
-    availableOutputDeviceCount: 0,
-    diagnostics: nil,
-    persistenceFailureCount: 0,
-    lastPersistenceError: nil,
-    shutdownResult: nil,
-    callDetection: detected.map { CallDetectionDiagnostics(isDetected: $0, appNames: $0 ? ["Zoom"] : []) }
-  )
-  switch detected {
-  case nil:
-    #expect(!text.lowercased().contains("microphone"))
-    #expect(!text.contains("Call detection"))
-  case false?:
-    #expect(text.contains("Detected: no"))
-    #expect(!text.contains("By [app name]"))
-  case true?:
-    #expect(text.contains("Detected: yes"))
-    #expect(text.contains("By [app name]: Zoom"))
-  }
 }

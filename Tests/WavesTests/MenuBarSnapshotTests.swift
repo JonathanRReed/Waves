@@ -1,66 +1,7 @@
-import Foundation
-import Dispatch
 import Testing
 import WavesAudioCore
 
 @testable import Waves
-
-/// Opt-in comparison of the actual AppStore derivations used by the menu bar.
-/// Timing is evidence for this operation only, never a whole-app CPU claim.
-@Test(.enabled(if: ProcessInfo.processInfo.environment["WAVES_MENU_BENCHMARK_OUTPUT"] != nil))
-@MainActor func menuBarRosterBenchmark() async throws {
-  let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-  defer { try? FileManager.default.removeItem(at: directory) }
-  let store = WavesComposition.makeStore(
-    environment: ["CFFIXED_USER_HOME": directory.path],
-    liveBackendFactory: { PreviewAudioControlBackend(snapshot: .empty) }
-  )
-  store.preferences.sortMode = .activity
-  let iterations = 1000
-  var measurements: [[String: Any]] = []
-  for appCount in [40, 150] {
-    store.session.apps = (0..<appCount).map { index in
-      AudioApp(
-        id: "app.\(index)", displayName: "App \(index)", category: .media,
-        routingState: index.isMultiple(of: 3) ? .live : .recent,
-        compatibility: .supported
-      )
-    }
-    store.preferences.pinnedAppIDs = store.session.apps.enumerated().compactMap {
-      $0.offset.isMultiple(of: 7) ? $0.element.logicalID : nil
-    }
-    func previous() -> MenuBarAppListSnapshot {
-      MenuBarLayout.makeAppList(
-        pinned: store.pinnedApps, live: store.liveApps, recent: store.recentApps,
-        includesRecent: store.preferences.showRecentApps, isExcluded: store.isExcluded
-      )
-    }
-    func current() -> MenuBarAppListSnapshot {
-      MenuBarLayout.makeAppList(
-        visibleApps: store.visibleApps, includesRecent: store.preferences.showRecentApps,
-        isRecentlyLive: store.isRecentlyLive, isExcluded: store.isExcluded
-      )
-    }
-    #expect(previous() == current())
-    var checksum = 0
-    let beforeStart = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<iterations { checksum += previous().hiddenCount }
-    let before = DispatchTime.now().uptimeNanoseconds - beforeStart
-    let afterStart = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<iterations { checksum += current().hiddenCount }
-    let after = DispatchTime.now().uptimeNanoseconds - afterStart
-    measurements.append([
-      "appCount": appCount, "iterations": iterations,
-      "previousNanoseconds": before, "currentNanoseconds": after,
-      "checksum": checksum,
-    ])
-  }
-  _ = await store.shutdown()
-  let output = try #require(ProcessInfo.processInfo.environment["WAVES_MENU_BENCHMARK_OUTPUT"])
-  try JSONSerialization.data(withJSONObject: measurements, options: [.prettyPrinted, .sortedKeys])
-    .write(to: URL(fileURLWithPath: output), options: .atomic)
-}
 
 @Test func singleRosterMenuPreservesSectionPriorityLingerAndExclusions() {
   let apps = (0..<20).map { index in

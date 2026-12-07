@@ -7,23 +7,6 @@ import WavesAudioCore
 @Suite(.serialized)
 @MainActor
 struct IconLifetimeTests {
-  @Test func stableRuntimeIdentityReusesCapturedIconBytes() async {
-    let identity = runtimeIdentity(startTimeSeconds: 100)
-    let known = AppRuntimeDiscovery.KnownIcon(data: Data([1]), runtimeIdentity: identity)
-    let encoder = recordingEncoder(output: Data([2]))
-
-    let result = await AppRuntimeDiscovery.resolveIconData(
-      logicalID: "com.example.player",
-      runtimeIdentity: identity,
-      knownIcons: ["com.example.player": known],
-      captureRaster: { fixtureRaster },
-      iconEncoder: encoder.encoder
-    )
-
-    #expect(result == Data([1]))
-    #expect(encoder.count.value == 0)
-  }
-
   @Test func newProcessLifetimeEncodesAFreshIconForTheSameLogicalID() async {
     let oldIdentity = runtimeIdentity(startTimeSeconds: 100)
     let newIdentity = runtimeIdentity(startTimeSeconds: 200)

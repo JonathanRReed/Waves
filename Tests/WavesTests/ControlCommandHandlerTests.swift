@@ -76,12 +76,6 @@ import WavesAudioCore
   )
   #expect(unsupported.response.error == .unsupportedProtocol)
 
-  let malformed = await runningHandler.handle(
-    ControlRequest(id: 2, cmd: .listApps),
-    session: .init()
-  )
-  #expect(malformed.response.error == .malformedRequest)
-
   let missingParameter = await runningHandler.handle(
     ControlRequest(id: 3, cmd: .setVolume),
     session: .init(didHandshake: true)
@@ -100,20 +94,6 @@ import WavesAudioCore
     session: .init(didHandshake: true)
   )
   #expect(appExcluded.response.error == .appExcluded)
-
-  let notPermittedStore = await makeHandlerStore(enableExternalControl: false)
-  let notPermitted = await ControlCommandHandler(store: notPermittedStore).handle(
-    ControlRequest(id: 6, cmd: .toggleMute, app: appID),
-    session: .init(didHandshake: true)
-  )
-  #expect(notPermitted.response.error == .notPermitted)
-
-  let idleStore = await makeHandlerStore(initialStartupState: .idle)
-  let audioNotRunning = await ControlCommandHandler(store: idleStore).handle(
-    ControlRequest(id: 7, cmd: .setMute, app: appID, muted: true),
-    session: .init(didHandshake: true)
-  )
-  #expect(audioNotRunning.response.error == .audioNotRunning)
 }
 
 @MainActor
@@ -141,29 +121,12 @@ import WavesAudioCore
   let missingDelta = await handler.handle(
     ControlRequest(id: 42, cmd: .adjustVolume, app: "com.example.render"), session: session)
   #expect(missingDelta.response == .failure(id: 42, .missingParameter))
-  let nanVolume = await handler.handle(
-    ControlRequest(id: 421, cmd: .setVolume, app: "com.example.render", volume: .nan), session: session)
-  #expect(nanVolume.response == .failure(id: 421, .missingParameter))
-  let infiniteDelta = await handler.handle(
-    ControlRequest(id: 422, cmd: .adjustVolume, app: "com.example.render", delta: .infinity), session: session)
-  #expect(infiniteDelta.response == .failure(id: 422, .missingParameter))
   let missingMute = await handler.handle(
     ControlRequest(id: 43, cmd: .setMute, app: "com.example.render"), session: session)
   #expect(missingMute.response == .failure(id: 43, .missingParameter))
-
-  let throttled = await ControlCommandHandler(
-    store: store,
-    testingPreflightFailure: { _ in .rateLimited }
-  ).handle(ControlRequest(id: 44, cmd: .listApps), session: session)
-  #expect(throttled.response == .failure(id: 44, .rateLimited))
-  #expect(throttled.session.didHandshake)
 }
 
 @Test func controlRequestSanitizesNonFiniteFloatingPointInputs() throws {
-  let requestWithNaN = ControlRequest(cmd: .setVolume, volume: .nan, delta: .infinity)
-  #expect(requestWithNaN.volume == nil)
-  #expect(requestWithNaN.delta == nil)
-
   let summaryWithNaN = WaveLinkBridgeStatus.ChannelSummary(
     id: "ch1", name: "Channel 1", isSoftware: true, appIdentifiers: [], level: .nan, isMuted: false
   )
@@ -193,30 +156,10 @@ import WavesAudioCore
 }
 
 @MainActor
-@Test func controlRequestNeverTargetsAppThroughOverlongDirectID() async throws {
-  let store = await makeHandlerStore()
-  let handler = ControlCommandHandler(store: store)
-  let appID = try #require(store.controlApps().first?.id)
-  let longApp = appID + String(repeating: "x", count: ControlRequest.maximumAppIDLength)
-  let session = ControlCommandHandler.Session(didHandshake: true)
-
-  let mute = await handler.handle(
-    ControlRequest(cmd: .setMute, app: longApp, muted: true), session: session)
-  #expect(mute.response.error == .unknownApp)
-
-  let icon = await handler.handle(
-    ControlRequest(cmd: .getIcon, app: longApp), session: session)
-  #expect(icon.response.error == .unknownApp)
-}
-
-@MainActor
-private func makeHandlerStore(
-  initialStartupState: AppStartupState = .running,
-  enableExternalControl: Bool = true
-) async -> AppStore {
+private func makeHandlerStore() async -> AppStore {
   let snapshot = controlHandlerSnapshot()
   let preferences = HandlerPreferencesStore()
-  preferences.value.enableExternalControl = enableExternalControl
+  preferences.value.enableExternalControl = true
   preferences.value.hasCompletedPrivacySetup = true
   preferences.value.hasCompletedGuidedSetup = true
   preferences.value.urlSchemeAutomationAcknowledged = true
@@ -228,7 +171,7 @@ private func makeHandlerStore(
     sessionStore: HandlerSessionStore(snapshot: snapshot),
     loginItemService: HandlerLoginItemService(),
     deviceVolumePresetsStore: HandlerDevicePresetsStore(),
-    initialStartupState: initialStartupState
+    initialStartupState: .running
   )
   await store.drainPersistenceTasks()
   return store

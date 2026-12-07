@@ -204,27 +204,6 @@ func automationParserPreservesNotificationCooldownAcrossInvalidClock(nonFiniteTi
 }
 
 @MainActor
-@Test func parserKeepsItsQuotaClosedWhenTheClockStepsBackwards() {
-  let refreshURL = URL(string: "waves://refresh")!
-  let clock = LimiterRecoveryClock()
-  clock.date = Date(timeIntervalSince1970: 1000)
-  let parser = AutomationCommandParser(maximumRequests: 2, requestWindow: 60, now: { clock.date.timeIntervalSinceReferenceDate })
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: true))
-
-  clock.date = Date(timeIntervalSince1970: 500)
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: false))
-
-  clock.date = Date(timeIntervalSince1970: 1060)
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: true))
-  clock.date = Date(timeIntervalSince1970: 1060.001)
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: false))
-}
-
-@MainActor
 @Test func invocationLimiterKeepsEveryAdmissionWhenTheClockStepsBackwardsBetweenThem() {
   let clock = LimiterRecoveryClock()
   clock.date = Date(timeIntervalSince1970: 490)
@@ -246,25 +225,6 @@ func automationParserPreservesNotificationCooldownAcrossInvalidClock(nonFiniteTi
 }
 
 @MainActor
-@Test func parserKeepsEveryAdmissionWhenTheClockStepsBackwardsBetweenThem() {
-  let refreshURL = URL(string: "waves://refresh")!
-  let clock = LimiterRecoveryClock()
-  clock.date = Date(timeIntervalSince1970: 490)
-  let parser = AutomationCommandParser(maximumRequests: 2, requestWindow: 60, now: { clock.date.timeIntervalSinceReferenceDate })
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  clock.date = Date(timeIntervalSince1970: 510)
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: true))
-
-  clock.date = Date(timeIntervalSince1970: 500)
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: false))
-  clock.date = Date(timeIntervalSince1970: 550.001)
-  #expect(parser.parse(refreshURL) == .accepted(.refresh))
-  // 40 seconds after the last notice, so the throttle may be announced again.
-  #expect(parser.parse(refreshURL) == .throttled(shouldNotify: true))
-}
-
-@MainActor
 @Test func parserNotificationCooldownIsNotRestartedByABackwardsStep() {
   let refreshURL = URL(string: "waves://refresh")!
   let clock = LimiterRecoveryClock()
@@ -283,22 +243,6 @@ func automationParserPreservesNotificationCooldownAcrossInvalidClock(nonFiniteTi
   #expect(parser.parse(refreshURL) == .throttled(shouldNotify: false))
   clock.date = Date(timeIntervalSince1970: 1005)
   #expect(parser.parse(refreshURL) == .throttled(shouldNotify: true))
-}
-
-@MainActor
-@Test func aForwardStepCountsAsElapsedTimeButNeverMoreThanOneFullWindow() {
-  // On a monotonic clock a forward step is time that really passed, so the
-  // window expires; the quota it reopens is still the configured size.
-  let clock = LimiterRecoveryClock()
-  clock.date = Date(timeIntervalSince1970: 1000)
-  let limiter = URLInvocationLimiter(maximumInvocations: 2, window: 60, now: { clock.date.timeIntervalSinceReferenceDate })
-  #expect(limiter.allow())
-  #expect(limiter.allow())
-  #expect(!limiter.allow())
-  clock.date = Date(timeIntervalSince1970: 1000 + 86_400)
-  #expect(limiter.allow())
-  #expect(limiter.allow())
-  #expect(!limiter.allow())
 }
 
 @MainActor

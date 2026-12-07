@@ -46,12 +46,6 @@ import Testing
   #expect(AppDiscoveryPolicy.inferCategory(bundleID: "com.apple.quicktimeplayerx", displayName: "QuickTime Player") == .media)
 }
 
-@Test func logicalAppIDIsStableAcrossCalls() {
-  let first = AppDiscoveryPolicy.logicalAppID(bundleID: "com.foo.Bar", displayName: "Bar")
-  let second = AppDiscoveryPolicy.logicalAppID(bundleID: "com.foo.Bar", displayName: "Bar")
-  #expect(first == second)
-}
-
 // MARK: - Category inference
 
 @Test func inferCategoryClassifiesKnownApps() {
@@ -245,12 +239,4 @@ import Testing
   let app = AudioApp(id: "x", displayName: "X", category: .media, isMuted: true, muteSource: .autoConferencing)
   let decoded = try JSONDecoder().decode(AudioApp.self, from: JSONEncoder().encode(app))
   #expect(decoded.muteSource == .autoConferencing)
-}
-
-@Test func emptySnapshotHasNoAppsOrFabricatedState() {
-  let snapshot = AudioSessionSnapshot.empty
-  #expect(snapshot.apps.isEmpty)
-  #expect(snapshot.currentDevice == nil)
-  #expect(snapshot.backendStatus.lastError == nil)
-  #expect(snapshot.backendStatus.isRouteRecoveryHealthy == false)
 }

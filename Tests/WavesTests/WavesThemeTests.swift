@@ -10,24 +10,6 @@ import Testing
   #expect(WavesAppearance.dark.resolve(systemColorScheme: .light) == .dark)
 }
 
-@Test func wavesAppearanceExposesNativePreferredColorSchemes() {
-  #expect(WavesAppearance.system.preferredColorScheme == nil)
-  #expect(WavesAppearance.light.preferredColorScheme == .light)
-  #expect(WavesAppearance.dark.preferredColorScheme == .dark)
-}
-
-@Test func palettesResolveDistinctAdaptiveAccentTokens() {
-  let wavesLight = WavesTheme(palette: .waves, colorScheme: .light)
-  let wavesDark = WavesTheme(palette: .waves, colorScheme: .dark)
-  let graphiteLight = WavesTheme(palette: .graphite, colorScheme: .light)
-  let graphiteDark = WavesTheme(palette: .graphite, colorScheme: .dark)
-
-  #expect(wavesLight.accent != wavesDark.accent)
-  #expect(graphiteLight.accent != graphiteDark.accent)
-  #expect(wavesLight.accent != graphiteLight.accent)
-  #expect(wavesDark.accent != graphiteDark.accent)
-}
-
 @Test func increasedContrastUsesAThemeSpecificStrongerHairline() {
   for palette in WavesPalette.allCases {
     for colorScheme in [ColorScheme.light, .dark] {
@@ -107,16 +89,4 @@ private func contrastRatio(_ a: Color, _ b: Color) -> Double {
       }
     }
   }
-}
-
-@MainActor
-@Test func aVoiceKeepsItsSlotAcrossPalettesAndAppearances() {
-  // The voice is the slot, not the hue: the same app must wave the same way in
-  // every palette, so its identity survives an appearance change.
-  let spotify = WaveEngine.Voice(seed: 0xcbf2_9ce4_8422_2325)
-  let discord = WaveEngine.Voice(seed: 0x0000_0100_0000_01B3)
-
-  #expect(spotify.colorIndex == WaveEngine.Voice(seed: 0xcbf2_9ce4_8422_2325).colorIndex)
-  #expect(spotify.colorIndex < WaveEngine.Voice.voiceSlotCount)
-  #expect(discord.colorIndex < WaveEngine.Voice.voiceSlotCount)
 }

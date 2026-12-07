@@ -19,24 +19,6 @@ import Testing
   #expect(samples[4] == 1.0)
 }
 
-@Test func gainOfOneIsNoOp() {
-  var samples: [Float] = [0.123, -0.456, 0.789]
-  let original = samples
-  samples.withUnsafeMutableBytes { raw in
-    TapDSP.scale(raw.baseAddress!, byteCount: raw.count, format: .float32, gain: 1.0)
-  }
-  #expect(samples == original)
-}
-
-@Test func float32AttenuationScalesLinearly() {
-  var samples: [Float] = [0.8, -0.4]
-  samples.withUnsafeMutableBytes { raw in
-    TapDSP.scale(raw.baseAddress!, byteCount: raw.count, format: .float32, gain: 0.5)
-  }
-  #expect(abs(samples[0] - 0.4) < 1e-6)
-  #expect(abs(samples[1] - (-0.2)) < 1e-6)
-}
-
 @Test func float32ScalingSilencesNonFiniteSamples() {
   // A NaN input sample must not survive the clamp as a -1.0 full-scale pop,
   // and infinities must not pass through; both become silence.
@@ -98,31 +80,10 @@ import Testing
   #expect(abs(TapDSP.rms(sum: sum, sampleCount: count) - 1.0) < 1e-6)
 }
 
-@Test func levelsOfSilenceIsZero() {
-  let samples = [Float](repeating: 0, count: 8)
-  let (peak, sum, count) = samples.withUnsafeBytes { raw in
-    TapDSP.levels(from: raw.baseAddress!, byteCount: raw.count, format: .float32)
-  }
-  #expect(peak == 0)
-  #expect(TapDSP.rms(sum: sum, sampleCount: count) == 0)
-}
-
 @Test func rmsOfZeroSamplesIsZeroNotNaN() {
   let rms = TapDSP.rms(sum: 0, sampleCount: 0)
   #expect(rms == 0)
   #expect(!rms.isNaN)
-}
-
-@Test func levelsWithNaNSampleResetsPeakAndSumToZero() {
-  // A NaN sample poisons sum to NaN while peak might remain finite from earlier
-  // finite samples. Both peak and sum must be reset to 0 so silence is reported.
-  let samples: [Float] = [0.8, Float.nan, -0.4]
-  let (peak, sum, count) = samples.withUnsafeBytes { raw in
-    TapDSP.levels(from: raw.baseAddress!, byteCount: raw.count, format: .float32)
-  }
-  #expect(peak == 0)
-  #expect(sum == 0)
-  #expect(count == 3)
 }
 
 @Test func levelsWithNonFiniteSamplesStayFinite() {

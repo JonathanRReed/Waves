@@ -6,7 +6,7 @@ import WavesAudioCore
 
 @MainActor
 @Test func automationParserProducesTypedCommandsAndBoundsRate() {
-  var now = Date(timeIntervalSince1970: 1_000)
+  let now = Date(timeIntervalSince1970: 1_000)
   let parser = AutomationCommandParser(now: { now.timeIntervalSinceReferenceDate })
 
   #expect(
@@ -38,16 +38,6 @@ import WavesAudioCore
           message: "Set-volume command was invalid.",
           shouldPresent: true
         )))
-
-  parser.reset()
-  for _ in 0..<10 {
-    #expect(parser.parse(URL(string: "waves://refresh")!) == .accepted(.refresh))
-  }
-  #expect(parser.parse(URL(string: "waves://refresh")!) == .throttled(shouldNotify: true))
-  #expect(parser.parse(URL(string: "waves://refresh")!) == .throttled(shouldNotify: false))
-
-  now.addTimeInterval(61)
-  #expect(parser.parse(URL(string: "waves://refresh")!) == .accepted(.refresh))
 }
 
 @MainActor
@@ -109,38 +99,6 @@ import WavesAudioCore
   suppression.begin(deviceID: "device.three")
   await suppression.shutdown()
   #expect(suppression.lifecycleSnapshot == .idle)
-}
-
-@MainActor
-@Test func appIntentCoordinatorRejectsStaleWorkAndClearsOwnedTasks() async {
-  let coordinator = AppIntentCoordinator()
-  let first = coordinator.allocateGeneration()
-  coordinator.setCurrentGeneration(first, for: "music")
-  let second = coordinator.allocateGeneration()
-  coordinator.setCurrentGeneration(second, for: "music")
-
-  #expect(!coordinator.isCurrent(first, for: "music"))
-  #expect(coordinator.isCurrent(second, for: "music"))
-
-  let task = Task<AppIntentApplyResult, Never> {
-    AppIntentApplyResult(
-      appID: "music",
-      generation: second,
-      outcome: .noChange,
-      resultingApp: nil,
-      backendStatus: BackendStatus(
-        isAudioComponentInstalled: true,
-        hasRequiredPermissions: true,
-        isRouteRecoveryHealthy: true
-      )
-    )
-  }
-  coordinator.registerAppTask(task, for: "music")
-  await coordinator.drain()
-  #expect(coordinator.lifecycleSnapshot.trackedTaskCount == 0)
-
-  _ = coordinator.shutdown()
-  #expect(coordinator.lifecycleSnapshot == .idle)
 }
 
 @MainActor

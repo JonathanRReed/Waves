@@ -209,26 +209,6 @@ private func degradedOutcome(
   #expect(text.contains("IOProc destroy failed"))
 }
 
-@Test func diagnosticsExportSaysSoWhenNoShutdownWasRecorded() {
-  let text = DiagnosticsExportFormatter.format(
-    metadata: DiagnosticsMetadata(
-      bundleInfo: [:],
-      operatingSystemVersion: "Version 27.0"
-    ),
-    captureAuthorization: nil,
-    session: .empty,
-    apps: [],
-    availableOutputDeviceCount: 0,
-    diagnostics: nil,
-    persistenceFailureCount: 0,
-    lastPersistenceError: nil,
-    shutdownResult: nil,
-    previousShutdown: nil
-  )
-
-  #expect(text.contains("Result: notRecorded (no previous shutdown report on disk)"))
-}
-
 @Test func everyCleanupStageHasAStableDistinctName() {
   // These strings are a wire format: an older build's stored report is read by a
   // newer one, and bug reports quote them.

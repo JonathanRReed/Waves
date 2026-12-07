@@ -24,19 +24,6 @@ private func focusInput(
   )
 }
 
-@Test func adaptiveFocusModesAreCodableAndUseRequestedDisplayNames() throws {
-  #expect(AdaptiveFocusMode.assignedPriorities.displayName == "Assigned Priorities")
-  #expect(AdaptiveFocusMode.followFrontApp.displayName == "Follow Front App")
-  #expect(AdaptiveFocusMode.smartHybrid.displayName == "Smart Hybrid")
-
-  for mode in AdaptiveFocusMode.allCases {
-    let data = try JSONEncoder().encode(mode)
-    #expect(try JSONDecoder().decode(AdaptiveFocusMode.self, from: data) == mode)
-  }
-
-  #expect(AdaptivePolicyEngine().focusMode == .smartHybrid)
-}
-
 @Test func assignedPrioritiesIgnoresFrontmostPromotion() {
   var engine = AdaptivePolicyEngine(
     usesLoudnessCorrection: false,

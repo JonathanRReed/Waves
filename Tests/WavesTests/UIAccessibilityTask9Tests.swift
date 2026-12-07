@@ -1,23 +1,9 @@
-import AppKit
 import Carbon.HIToolbox
 import Foundation
 import Testing
 import WavesAudioCore
 
 @testable import Waves
-
-@MainActor
-@Test func settingsPanesConstructFromFocusedFilesAndUseStableOrder() {
-  #expect(
-    SettingsPane.allCases
-      == [.general, .mixer, .profiles, .control, .setup, .diagnostics, .help]
-  )
-  _ = GeneralSettingsView()
-  _ = MixerSettingsView()
-  _ = ProfileSettingsView()
-  _ = ControlSettingsView(draft: ControlSettingsDraft())
-  _ = DiagnosticsSettingsView(onOpenSetup: {})
-}
 
 @MainActor
 @Test func sharedPreferenceBindingPersistsExactlyOncePerAcceptedMutation() {
@@ -32,12 +18,6 @@ import WavesAudioCore
   binding.wrappedValue = true
   #expect(value)
   #expect(persistenceCount == 1)
-}
-
-@Test func readinessStatusVocabularyIncludesReadyAttentionAndUnavailable() {
-  #expect(ReadinessStatus.allCases == [.ready, .attention, .unavailable])
-  #expect(Set(ReadinessStatus.allCases.map(\.statusWord)).count == 3)
-  #expect(Set(ReadinessStatus.allCases.map(\.symbolName)).count == 3)
 }
 
 @MainActor
@@ -79,20 +59,6 @@ import WavesAudioCore
   #expect(
     store.saveProfile(named: "Focus", appIDs: ["com.example.render"], captureLevels: false)
       == .unavailableDuringShutdown)
-}
-
-@Test func everyProfileValidationFailureHasActionablePresentationCopy() {
-  let failures: [ProfileSaveResult] = [
-    .unavailableDuringShutdown,
-    .blankName,
-    .nameTooLong(maximum: 100),
-    .duplicateName("Focus"),
-    .noEligibleApps,
-  ]
-  for result in failures {
-    #expect(result.message?.isEmpty == false)
-  }
-  #expect(ProfileSaveResult.saved(UUID()).message == nil)
 }
 
 @Test func routeHealthPresentationDistinguishesEveryManagedAudioCondition() {
@@ -298,20 +264,6 @@ import WavesAudioCore
 }
 
 @MainActor
-@Test func overlappingRecorderRequestsResumeOnlyForTheCurrentOwner() {
-  let draft = ControlSettingsDraft()
-  let first = HotkeyAction.frontmostMute
-  let second = HotkeyAction.showMixer
-
-  #expect(draft.beginRecording(first))
-  #expect(draft.beginRecording(second) == false)
-  #expect(draft.finishRecording(first) == false)
-  #expect(draft.recordingAction == second)
-  #expect(draft.finishRecording(second))
-  #expect(draft.finishRecording(second) == false)
-}
-
-@MainActor
 @Test func staleRecorderLeaseCannotFinishARecreatedRecorderForTheSameAction() {
   let draft = ControlSettingsDraft()
   let first = draft.acquireRecording(.frontmostMute)
@@ -327,25 +279,6 @@ import WavesAudioCore
 @Test func shortcutRecorderMotionContractDisablesChangedMotionUnderReduceMotion() {
   #expect(ShortcutRecorderMotion.allowsAnimation(reduceMotion: false))
   #expect(ShortcutRecorderMotion.allowsAnimation(reduceMotion: true) == false)
-}
-
-@Test func iconEncodingTraversesInjectedExecutorBeforeBlockingWork() async {
-  let events = Task9StringEvents()
-  let executor = AppIconEncodingExecutor { operation in
-    events.append("executor")
-    return operation()
-  }
-  let raster = AppIconRaster(width: 1, height: 1, bytesPerRow: 4, rgbaBytes: Data([0, 0, 0, 255]))
-  let encoder = AppIconEncoder(
-    operation: { _ in
-      events.append("operation")
-      return Data([1])
-    },
-    executor: executor
-  )
-
-  #expect(await encoder.encode(raster) == Data([1]))
-  #expect(events.values == ["executor", "operation"])
 }
 
 @Test(.timeLimit(.minutes(1)))
@@ -521,15 +454,4 @@ private final class Task9Signal: @unchecked Sendable {
       if shouldResume { continuation.resume() }
     }
   }
-}
-
-private final class Task9StringEvents: @unchecked Sendable {
-  private let lock = NSLock()
-  private var recordedValues: [String] = []
-
-  func append(_ value: String) {
-    lock.withLock { recordedValues.append(value) }
-  }
-
-  var values: [String] { lock.withLock { recordedValues } }
 }

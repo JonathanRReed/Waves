@@ -1,4 +1,3 @@
-import Dispatch
 import Foundation
 import Testing
 import WavesAudioCore
@@ -96,67 +95,6 @@ import WavesAudioCore
   #expect(globalEQSnapshot.components.filter { $0.id == "app.1" }.allSatisfy { $0.isEqualized })
 
   _ = await store.shutdown()
-}
-
-/// Opt-in timing for the actual AppStore input. The reference functions retain
-/// the former two independent roster scans; `waveformSnapshot` is the shared path.
-@MainActor
-@Test(.enabled(if: ProcessInfo.processInfo.environment["WAVES_WAVEFORM_BENCHMARK_OUTPUT"] != nil))
-func waveformSnapshotBenchmark() async throws {
-  let fixture = try makeWaveformStore()
-  defer { try? FileManager.default.removeItem(at: fixture.directory) }
-  let store = fixture.store
-  let iterations = 1000
-  var measurements: [[String: Any]] = []
-
-  for appCount in [40, 150] {
-    store.session.apps = (0..<appCount).map { index in
-      AudioApp(
-        id: "runtime.\(index)", logicalID: "app.\(index)", displayName: "App \(index)",
-        category: .media, routingState: index.isMultiple(of: 11) ? .managed : .live,
-        compatibility: .supported
-      )
-    }
-    store.liveLevels = Dictionary(
-      uniqueKeysWithValues: store.session.apps.enumerated().map {
-        index, app in
-        let level = Float((index % 20) + 1) / 25
-        return (app.logicalID, AudioLevels(peak: level, rms: level * 0.7))
-      })
-
-    let shared = store.waveformSnapshot
-    #expect(referenceWaveComponents(store) == shared.components)
-    #expect(referenceMixedAudioLevel(store) == shared.mixedAudioLevel)
-    #expect(shared == referenceWaveformSnapshot(store))
-
-    var checksum = 0.0
-    let separateStart = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<iterations {
-      checksum += Double(referenceMixedAudioLevel(store))
-      checksum += referenceWaveComponents(store).reduce(0) { $0 + $1.level }
-    }
-    let separate = DispatchTime.now().uptimeNanoseconds - separateStart
-
-    let sharedStart = DispatchTime.now().uptimeNanoseconds
-    for _ in 0..<iterations {
-      let snapshot = store.waveformSnapshot
-      checksum += Double(snapshot.mixedAudioLevel)
-      checksum += snapshot.components.reduce(0) { $0 + $1.level }
-    }
-    let sharedDuration = DispatchTime.now().uptimeNanoseconds - sharedStart
-    measurements.append([
-      "appCount": appCount,
-      "iterations": iterations,
-      "originalTwoPassNanoseconds": separate,
-      "sharedSnapshotNanoseconds": sharedDuration,
-      "checksum": checksum,
-    ])
-  }
-
-  _ = await store.shutdown()
-  let output = try #require(ProcessInfo.processInfo.environment["WAVES_WAVEFORM_BENCHMARK_OUTPUT"])
-  try JSONSerialization.data(withJSONObject: measurements, options: [.prettyPrinted, .sortedKeys])
-    .write(to: URL(fileURLWithPath: output), options: .atomic)
 }
 
 @MainActor

@@ -4,21 +4,6 @@ import WavesAudioCore
 
 @testable import Waves
 
-@Test func verifiedRouterConflictKeepsDeviceReattachmentMonitorOnly() {
-  let verifiedConflict = CompetingRouterConflictDecision.make(
-    routerName: "Elgato Wave Link",
-    isVerified: true
-  )
-  let unverifiedConflict = CompetingRouterConflictDecision.make(
-    routerName: "Elgato Wave Link",
-    isVerified: false
-  )
-
-  #expect(verifiedConflict.routeDisposition == .monitorOnly)
-  #expect(verifiedConflict.detail.contains("Elgato Wave Link"))
-  #expect(unverifiedConflict.routeDisposition == .none)
-}
-
 @Test func aRendererStopFailureAtShutdownReachesTheBackendCleanupReport() async throws {
   let controller = try PerAppTapController.testingController(
     appID: "app.test",

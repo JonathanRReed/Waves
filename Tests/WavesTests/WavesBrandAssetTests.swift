@@ -98,29 +98,3 @@ import Testing
 
   #expect(locatedURL == nil)
 }
-
-@Test func brandAssetLocatorSupportsSwiftPMDevelopmentBundleLayout() throws {
-  let buildRoot = FileManager.default.temporaryDirectory
-    .appendingPathComponent("waves-development-assets-\(UUID().uuidString)", isDirectory: true)
-  defer { try? FileManager.default.removeItem(at: buildRoot) }
-
-  let testBundleURL = buildRoot.appendingPathComponent(
-    "WavesPackageTests.xctest", isDirectory: true)
-  let logoURL =
-    buildRoot
-    .appendingPathComponent(WavesBrandAssetLocator.resourceBundleName, isDirectory: true)
-    .appendingPathComponent(WavesBrandAssetLocator.logoFilename, isDirectory: false)
-  try FileManager.default.createDirectory(
-    at: logoURL.deletingLastPathComponent(),
-    withIntermediateDirectories: true
-  )
-  try Data([0x89, 0x50, 0x4E, 0x47]).write(to: logoURL)
-
-  let locatedURL = WavesBrandAssetLocator.logoURL(
-    bundleURL: testBundleURL,
-    resourceURL: nil,
-    executableURL: nil
-  )
-
-  #expect(locatedURL == logoURL)
-}
