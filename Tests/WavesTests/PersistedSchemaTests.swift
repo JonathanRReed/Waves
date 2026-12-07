@@ -92,7 +92,7 @@ private func makeTemporaryStoreDirectory() throws -> URL {
   let store = PreferencesStore(directory: directory)
   let prefs = store.load()
 
-  #expect(prefs.showRecentApps == true)  // defaults
+  #expect(prefs.showRecentApps == true)
   #expect(!FileManager.default.fileExists(atPath: fileURL.path))
   #expect(FileManager.default.fileExists(atPath: fileURL.appendingPathExtension("corrupt").path))
   #expect(store.consumeDidRecoverFromCorruptFile() == true)

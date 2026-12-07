@@ -1309,7 +1309,6 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     return true
   }
 
-  /// One check for whichever context the route work carries.
   func ensureRouteWorkCurrent(
     _ generationContext: IntentGenerationContext?,
     _ repairContext: RouteRepairContext?

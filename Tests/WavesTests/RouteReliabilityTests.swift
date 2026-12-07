@@ -218,7 +218,6 @@ final class BudgetBox {
   #expect(!note.contains("its own volume"), "\(note)")
 }
 
-/// Spends the automatic rebuild budget with geometry repairs of app.a.
 private func spendRebuildBudget(_ fixture: RouteFixture) async {
   for cycle in 0..<RouteRebuildBudget.minimumCapacity {
     await fixture.backend.flagGeometryMismatchForTesting(runtimeID: "app.a")
@@ -250,7 +249,6 @@ private func spendRebuildBudget(_ fixture: RouteFixture) async {
   #expect(kept.notes?.contains("Automatic rebuilds are paused") == true)
   #expect(kept.appliedVolume == 0.5)
 
-  // Once the budget refills, the next maintenance pass rebuilds it.
   fixture.budgetClock.value = .seconds(600)
   await maintenancePass(fixture, from: 100)
   #expect(fixture.events.creations == creations + 1)
@@ -664,7 +662,6 @@ private func maintenancePass(_ fixture: RouteFixture, from start: Int, ticks: In
   #expect(check.status == .failed)
   #expect(check.detail.contains("App app.a"))
 
-  // The user manages the app again. Only the new route is heard.
   let managed = await backend.applyAppIntent(routeIntent(appID: "app.a", volume: 0.4, generation: 11))
   #expect(managed.outcome == .applied)
   #expect(fixture.events.pumpRenders() == [2])
@@ -2345,7 +2342,6 @@ private final class ListenerCalls: @unchecked Sendable {
 
   func setAlive(_ value: Bool) { lock.withLock { alive = value } }
 
-  /// Delivers a device-is-alive change the way Core Audio's listener would.
   func fireAliveChange(on device: AudioObjectID) {
     guard let listener = lock.withLock({ listeners[device] }) else { return }
     var address = AudioObjectPropertyAddress(
@@ -2525,13 +2521,11 @@ actor RetryGate {
     }
   }
 
-  /// Returns once `count` retries are paused.
   func waitUntilPaused(count: Int = 1) async {
     guard paused.count < count else { return }
     await withCheckedContinuation { pauseWaiters.append((count, $0)) }
   }
 
-  /// Resumes the retry that paused first.
   func releaseFirst() {
     guard !paused.isEmpty else { return }
     paused.removeFirst().resume()
@@ -2852,7 +2846,6 @@ final class DeviceFormatState: @unchecked Sendable {
   }
 }
 
-/// The fake Core Audio device list: output devices by object ID.
 final class DeviceInventory: @unchecked Sendable {
   private let lock = NSLock()
   private var devices: [AudioObjectID: String] = [10: "builtin", 20: "usb-dac", 30: "headphones"]
@@ -2877,15 +2870,11 @@ final class RouteFixture: @unchecked Sendable {
   let events = RouteEvents()
   let devices = DeviceFormatState()
   let inventory = DeviceInventory()
-  /// The rebuild budget's clock.
   let budgetClock = TestBox<Duration>(.seconds(1))
-  /// Whether the apps' processes are producing output.
   let playing = TestBox(true)
-  /// PIDs discovery sees as audible.
   let audiblePIDs = TestBox<Set<pid_t>>([])
   /// Whether a verified audio router is mixing every app's output.
   let routerRunning = TestBox(false)
-  /// The running applications discovery captures.
   let captured = TestBox<[AppRuntimeDiscovery.CapturedApplication]>([])
   /// Whether a process lifetime is still running; nil asks the real system.
   let lifetimeLiveness = TestBox<Bool?>(nil)

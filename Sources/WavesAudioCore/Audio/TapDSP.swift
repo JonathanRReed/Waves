@@ -169,7 +169,6 @@ public enum TapDSP {
     return (peak, sum, sampleCount)
   }
 
-  /// Root-mean-square from accumulated sum-of-squares and sample count.
   public static func rms(sum: Float, sampleCount: UInt32) -> Float {
     guard sampleCount > 0 else { return 0 }
     let value = (sum / Float(sampleCount)).squareRoot()

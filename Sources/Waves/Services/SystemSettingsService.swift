@@ -17,7 +17,6 @@ enum SystemSettingsDestination: String, CaseIterable, Sendable {
 
 @MainActor
 struct SystemSettingsService {
-  /// Allowed URL schemes for system settings deep links.
   private static let allowedSchemes: Set<String> = ["x-apple.systempreferences"]
 
   static func isAllowedSettingsURL(_ url: URL) -> Bool {

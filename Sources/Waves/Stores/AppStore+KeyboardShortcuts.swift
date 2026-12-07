@@ -99,7 +99,6 @@ extension AppStore {
     commitDesiredVolume(for: app)
   }
 
-  /// Assigns a chord, or explains why it could not be assigned.
   func assignHotkey(
     _ chord: HotkeyChord,
     to action: HotkeyAction,

@@ -161,7 +161,7 @@ import WavesAudioCore
   #expect(prefs.enableKeyboardShortcuts == false)
   #expect(prefs.sortMode == .activity)
   #expect(prefs.liveListLinger == .standard)
-  #expect(prefs.enablePerDeviceVolumePresets == true)  // default preserved
+  #expect(prefs.enablePerDeviceVolumePresets == true)
 }
 
 @Test func userPreferencesRoundTripsThroughCodable() throws {

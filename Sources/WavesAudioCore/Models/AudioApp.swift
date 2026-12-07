@@ -110,7 +110,6 @@ public struct AudioApp: Identifiable, Codable, Hashable, Sendable {
     self.peakLevel = peakLevel.isFinite ? max(0.0, peakLevel) : 0
     self.rmsLevel = rmsLevel.isFinite ? max(0.0, rmsLevel) : 0
 
-    // Clamp desiredVolume to valid range [0.0, 1.0]
     let safeDesiredVolume = desiredVolume.isFinite ? desiredVolume : 1.0
     self.desiredVolume = max(0.0, min(1.0, safeDesiredVolume))
 
@@ -250,7 +249,6 @@ public enum RouteHealthContext: String, Codable, Hashable, Sendable {
 }
 
 public enum MuteSource: String, Codable, Hashable, Sendable {
-  /// Muted by the user directly.
   case user
   /// Muted automatically by Waves (e.g. auto-pause during a call).
   case autoConferencing

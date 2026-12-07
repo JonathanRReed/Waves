@@ -13,7 +13,6 @@ enum PersistedSchema {
   /// `migrate` case when a payload shape changes in a non-additive way.
   static let current = 1
 
-  /// Encodes `payload` inside the current versioned envelope.
   static func encode<Payload: Codable>(_ payload: Payload, using encoder: JSONEncoder) throws -> Data {
     try encoder.encode(VersionedPayload(schemaVersion: current, payload: payload))
   }

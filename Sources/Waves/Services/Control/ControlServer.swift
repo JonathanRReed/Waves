@@ -668,7 +668,6 @@ final class ControlServer {
 
   // MARK: Pushes
 
-  /// Sends an event to every subscribed connection.
   func broadcast(_ response: ControlResponse) {
     guard !connections.isEmpty else { return }
     for connection in connections.values where connection.isSubscribed {

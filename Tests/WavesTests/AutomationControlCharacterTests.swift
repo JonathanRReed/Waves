@@ -26,7 +26,6 @@ import WavesAudioCore
     }
   }
 
-  // Verify rejection when profile name exceeds Profile.maxNameLength
   let oversizedName = String(repeating: "a", count: Profile.maxNameLength + 1)
   if let oversizedURL = URL(string: "waves://apply-profile?name=\(oversizedName)") {
     if case .rejected = parser.parse(oversizedURL) {
