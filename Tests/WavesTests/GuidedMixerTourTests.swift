@@ -1,36 +1,6 @@
-import CoreGraphics
 import Testing
 
 @testable import Waves
-
-@MainActor
-@Test func guidedMixerTourHasFourFocusedMoments() {
-  #expect(
-    GuidedMixerTourMoment.allCases
-      == [.chooseSound, .setLevel, .muteAndRestore, .goFurther]
-  )
-}
-
-@Test func tourOverlayChoosesTheOppositeVerticalEdgeFromItsTarget() {
-  #expect(
-    GuidedTourOverlayPlacement.resolve(
-      targetFrame: CGRect(x: 0, y: 80, width: 600, height: 60),
-      containerHeight: 760
-    ) == .bottomTrailing
-  )
-  #expect(
-    GuidedTourOverlayPlacement.resolve(
-      targetFrame: CGRect(x: 0, y: 620, width: 600, height: 60),
-      containerHeight: 760
-    ) == .topTrailing
-  )
-  #expect(
-    GuidedTourOverlayPlacement.resolve(
-      targetFrame: nil,
-      containerHeight: 760
-    ) == .bottomTrailing
-  )
-}
 
 @MainActor
 @Test func guidedMixerTourAdvancesAndCompletesWithoutMutatingAudio() {

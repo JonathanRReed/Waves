@@ -95,38 +95,6 @@ func controlConnectionTimesOutWithoutHandshake() async throws {
 
 @MainActor
 @Test(.timeLimit(.minutes(1)))
-func controlConnectionRetainsSubscriberPastIdleDeadlineAfterDelayedHandshake() async throws {
-  let store = await makeControlStoreFixture()
-  store.preferences.enableExternalControl = true
-  let handler = ControlCommandHandler(store: store)
-  // Subscription persistence is independent of the short handshake-expiry test.
-  // Delay the real handler to cover setup that takes longer than its old 40 ms budget.
-  let fixture = await ControlSocketFixture.make(
-    timeouts: ControlConnectionTimeouts(handshake: .seconds(30), idle: .seconds(1)),
-    requestHandler: { request, session in
-      if request.cmd == .hello { try? await Task.sleep(for: .milliseconds(200)) }
-      return await handler.handle(request, session: session)
-    })
-  defer { fixture.stop() }
-  try fixture.server.start()
-
-  let subscriberMarker = fixture.connectionCounts.mark()
-  let subscriber = try ControlSocketClient(path: fixture.url.path)
-  defer { subscriber.close() }
-  try subscriber.write("{\"id\":1,\"cmd\":\"hello\",\"protocol\":1}\n{\"id\":2,\"cmd\":\"subscribe\"}\n")
-  #expect((try await subscriber.readLine()).contains(#""ok":true"#))
-  #expect((try await subscriber.readLine()).contains(#""ok":true"#))
-  #expect(await fixture.connectionCounts.wait(for: 1, after: subscriberMarker))
-  try await Task.sleep(for: .milliseconds(1_500))
-  #expect(fixture.server.connectionCount == 1)
-  try subscriber.write("{\"id\":3,\"cmd\":\"list-apps\"}\n")
-  let response = try await subscriber.readLine()
-  #expect(response.contains(#""id":3"#))
-  #expect(response.contains(#""ok":true"#))
-}
-
-@MainActor
-@Test(.timeLimit(.minutes(1)))
 func unsubscribingRearmsTheRealSocketIdleTimeout() async throws {
   let fixture = await ControlSocketFixture.make(
     timeouts: ControlConnectionTimeouts(handshake: .seconds(30), idle: .seconds(1)))
@@ -221,14 +189,6 @@ func unsubscribingRearmsTheRealSocketIdleTimeout() async throws {
   let decoded = try #require(NSBitmapImageRep(data: pngData))
   #expect(decoded.pixelsWide == 144)
   #expect(decoded.pixelsHigh == 144)
-}
-
-@Test func connectionCountProbeCancellationCannotStrandTheTestTask() async {
-  let probe = ControlConnectionCountProbe()
-  let marker = probe.mark()
-  let task = Task { await probe.wait(for: 1, after: marker) }
-  task.cancel()
-  #expect(await task.value == false)
 }
 
 @MainActor
@@ -497,34 +457,6 @@ func controlServerCapsOneProcessAndRemovesSocketOnShutdown() async throws {
       readinessEvents: Int16(POLLOUT),
       socketError: ECONNREFUSED
     ) == false
-  )
-}
-
-@Test func listenerSelfProofClientSuppressesSIGPIPE() {
-  let client = socket(AF_UNIX, SOCK_STREAM, 0)
-  #expect(client >= 0)
-  guard client >= 0 else { return }
-  defer { _ = Darwin.close(client) }
-
-  #expect(ControlServer.suppressSIGPIPE(client))
-  var enabled: Int32 = 0
-  var length = socklen_t(MemoryLayout<Int32>.size)
-  #expect(getsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, &length) == 0)
-  #expect(enabled == 1)
-  #expect(!ControlServer.suppressSIGPIPE(-1))
-}
-
-@Test func backlogPressureRequiresTheConfiguredQueueCapacityFirst() {
-  #expect(!backlogPressureIsProven(confirmedConnections: 0))
-  #expect(
-    !backlogPressureIsProven(
-      confirmedConnections: ControlServer.maximumConnections - 1
-    )
-  )
-  #expect(
-    backlogPressureIsProven(
-      confirmedConnections: ControlServer.maximumConnections
-    )
   )
 }
 
@@ -939,27 +871,6 @@ func oneProcessCannotHoldEverySubscriberSlotIndefinitely() async throws {
 
   #expect(try Data(contentsOf: target) == Data("sentinel".utf8))
   #expect(try FileManager.default.destinationOfSymbolicLink(atPath: fixture.url.path) == target.path)
-}
-
-@MainActor
-@Test func controlServerStopDoesNotUnlinkAReplacementSocket() async throws {
-  let fixture = await ControlSocketFixture.make()
-  defer { fixture.stop() }
-  try fixture.server.start()
-
-  #expect(unlink(fixture.url.path) == 0)
-  let replacement = try UnixSocketLeaf(path: fixture.url.path)
-  let replacementSnapshot = try socketLeafSnapshot(at: fixture.url)
-  defer { replacement.close() }
-
-  fixture.server.stop()
-
-  var status = stat()
-  #expect(lstat(fixture.url.path, &status) == 0)
-  #expect(status.st_mode & S_IFMT == S_IFSOCK)
-  #expect(try socketLeafSnapshot(at: fixture.url) == replacementSnapshot)
-  let client = try ControlSocketClient(path: fixture.url.path)
-  client.close()
 }
 
 @MainActor

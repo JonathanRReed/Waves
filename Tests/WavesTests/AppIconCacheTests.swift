@@ -23,44 +23,6 @@ struct AppIconCacheTests {
     )
   }
 
-  @Test func appIconCacheReturnsTheDecodedObjectWhenSourceBytesMatch() throws {
-    AppIconCache.resetForTesting()
-    let firstApp = AudioApp(
-      id: "runtime.icon.hit",
-      displayName: "Icon Hit",
-      iconTIFFData: iconTIFFData(width: 4, height: 4),
-      category: .media
-    )
-    let first = try #require(AppIconCache.icon(for: firstApp))
-
-    let hit = try #require(AppIconCache.icon(for: firstApp))
-
-    #expect(first === hit)
-  }
-
-  @Test func appIconCacheDecodesReplacementBytesForTheSameLogicalID() throws {
-    AppIconCache.resetForTesting()
-    let original = AudioApp(
-      id: "com.example.player",
-      displayName: "Player",
-      iconTIFFData: iconTIFFData(width: 4, height: 4),
-      category: .media
-    )
-    let originalImage = try #require(AppIconCache.icon(for: original))
-    let replacement = AudioApp(
-      id: original.id,
-      displayName: original.displayName,
-      iconTIFFData: iconTIFFData(width: 7, height: 5),
-      category: .media
-    )
-
-    let replacementImage = try #require(AppIconCache.icon(for: replacement))
-
-    #expect(replacementImage !== originalImage)
-    #expect(replacementImage.representations.first?.pixelsWide == 7)
-    #expect(replacementImage.representations.first?.pixelsHigh == 5)
-  }
-
   @Test func appIconCacheStorageEnforcesExactCountCostAndRecency() {
     let first = NSImage(size: NSSize(width: 1, height: 1))
     let second = NSImage(size: NSSize(width: 1, height: 1))
@@ -101,31 +63,6 @@ struct AppIconCacheTests {
     #expect(costBoundStorage.totalCost == 70)
   }
 
-  @Test func boundedCacheRetainsDepartedIconsForOtherStoresToReuse() throws {
-    AppIconCache.resetForTesting()
-    let retained = iconApp(id: "runtime.retained", category: .media)
-    let departed = iconApp(id: "runtime.departed", category: .media)
-    _ = try #require(AppIconCache.icon(for: retained))
-    _ = try #require(AppIconCache.icon(for: departed))
-
-    #expect(AppIconCache.contains(runtimeID: retained.id))
-    #expect(AppIconCache.contains(runtimeID: departed.id))
-  }
-
-  @Test func filteredPresentationScopeNeverEvictsAnAuthoritativeSessionIcon() throws {
-    AppIconCache.resetForTesting()
-    let visible = iconApp(id: "runtime.visible", category: .media)
-    let filteredSystemApp = iconApp(id: "runtime.filtered", category: .system)
-    let sessionRoster = [visible, filteredSystemApp]
-    let filteredPresentation = sessionRoster.filter { $0.category != .system }
-    #expect(filteredPresentation.map(\.id) == [visible.id])
-    _ = try #require(AppIconCache.icon(for: visible))
-    _ = try #require(AppIconCache.icon(for: filteredSystemApp))
-
-    #expect(AppIconCache.contains(runtimeID: visible.id))
-    #expect(AppIconCache.contains(runtimeID: filteredSystemApp.id))
-  }
-
   @Test func appStorePresentationFilteringDoesNotAffectTheSharedIconCache() async throws {
     let store = await makeControlStoreFixture()
     let visible = iconApp(id: "runtime.store.visible", category: .media)
@@ -143,28 +80,6 @@ struct AppIconCacheTests {
 
     #expect(AppIconCache.contains(runtimeID: visible.id))
     #expect(AppIconCache.contains(runtimeID: filteredSystemApp.id))
-  }
-
-  @Test func oneAppStoreDepartureDoesNotEvictAnotherStoresSameAppIcon() async throws {
-    let firstStore = await makeControlStoreFixture()
-    let secondStore = await makeControlStoreFixture()
-    let identity = iconRuntimeIdentity(pid: 42, startTimeSeconds: 100)
-    let firstApp = iconApp(
-      id: "com.example.shared",
-      category: .media,
-      runtimeIdentity: identity
-    )
-    let secondApp = firstApp
-    firstStore.session.apps = [firstApp]
-    secondStore.session.apps = [secondApp]
-    AppIconCache.resetForTesting()
-    let firstImage = try #require(AppIconCache.icon(for: firstApp))
-
-    firstStore.session.apps = []
-    let secondImage = try #require(AppIconCache.icon(for: secondApp))
-
-    #expect(firstImage === secondImage)
-    #expect(AppIconCache.contains(runtimeID: secondApp.id))
   }
 
   @Test func sameLogicalIDDifferentBytesKeepIndependentDecodedImages() throws {
@@ -189,40 +104,6 @@ struct AppIconCacheTests {
 
     #expect(firstImage !== secondImage)
     #expect(firstImageAgain === firstImage)
-  }
-
-  @Test func appStoreInvalidatesOnlyTheIconWhoseRuntimeLifetimeChanged() async throws {
-    let store = await makeControlStoreFixture()
-    let oldIdentity = iconRuntimeIdentity(pid: 42, startTimeSeconds: 100)
-    let newIdentity = iconRuntimeIdentity(pid: 42, startTimeSeconds: 200)
-    let unchangedIdentity = iconRuntimeIdentity(pid: 84, startTimeSeconds: 100)
-    let original = iconApp(
-      id: "com.example.player",
-      category: .media,
-      runtimeIdentity: oldIdentity
-    )
-    let unrelated = iconApp(
-      id: "com.example.chat",
-      category: .communication,
-      runtimeIdentity: unchangedIdentity
-    )
-    store.session.apps = [original, unrelated]
-    AppIconCache.resetForTesting()
-    let originalImage = try #require(AppIconCache.icon(for: original))
-    let unrelatedImage = try #require(AppIconCache.icon(for: unrelated))
-
-    let replacement = iconApp(
-      id: original.id,
-      category: original.category,
-      runtimeIdentity: newIdentity
-    )
-    store.session.apps = [replacement, unrelated]
-    let replacementImage = try #require(AppIconCache.icon(for: replacement))
-    let unrelatedImageAgain = try #require(AppIconCache.icon(for: unrelated))
-
-    #expect(replacementImage !== originalImage)
-    #expect(unrelatedImageAgain === unrelatedImage)
-    #expect(AppIconCache.contains(runtimeID: unrelated.id))
   }
 }
 

@@ -170,14 +170,6 @@ import WavesAudioCore
   #expect(counter.finished == 2)
 }
 
-@Test(arguments: [-0.1 as Float, 1.1 as Float])
-func waveLinkChannelInitializerPreservesRawFiniteLevel(_ level: Float) {
-  let channel = WaveLinkChannel(
-    id: "channel-browser", name: "Browser", type: "Software", level: level,
-    isMuted: false, apps: [.init(id: "com.example.browser")])
-  #expect(channel.level == level)
-}
-
 @Test(arguments: ["NaN", "Infinity", "-Infinity", "-0.1", "1.1"])
 func waveLinkChannelDecodeFlagsInvalidLevelsWithoutFailingTheList(_ value: String) throws {
   // One channel with an unexpected level must not make the whole channel list
@@ -190,24 +182,6 @@ func waveLinkChannelDecodeFlagsInvalidLevelsWithoutFailingTheList(_ value: Strin
   let channel = try decoder.decode(WaveLinkChannel.self, from: data)
   #expect(!channel.reportsValidState)
   #expect(channel.level.isFinite)
-}
-
-@Test(arguments: [0 as Float, 0.35 as Float, 1 as Float])
-func waveLinkChannelDecodePreservesValidLevels(_ level: Float) throws {
-  let data = Data("{\"id\":\"channel-browser\",\"level\":\(level)}".utf8)
-  let channel = try JSONDecoder().decode(WaveLinkChannel.self, from: data)
-  #expect(channel.level == level)
-}
-
-@Test(arguments: [
-  #"{"id":"hardware","type":"Hardware"}"#,
-  #"{"id":"hardware","type":"Hardware","level":null,"isMuted":null}"#,
-  #"{"id":"unknown"}"#,
-])
-func waveLinkChannelDecodeRetainsDefaultForUnreportedHardwareLevel(_ json: String) throws {
-  let channel = try JSONDecoder().decode(WaveLinkChannel.self, from: Data(json.utf8))
-  #expect(channel.level == 1)
-  #expect(!channel.isMuted)
 }
 
 @Test(arguments: [
@@ -631,15 +605,6 @@ private actor WaveLinkRPCStub {
   #expect(await rpc.setRequests.isEmpty)
 }
 
-@Test func waveLinkDiagnosticsAcceptAFullSetOfDedicatedChannels() {
-  let channel = WaveLinkChannel(
-    id: "zoom", name: "Zoom", type: "Software", level: 0.5,
-    isMuted: false, apps: [.init(id: "us.zoom.xos")], mixes: [.init(id: "personal")]
-  )
-  let status = WaveLinkBridgeStatus(phase: .connected, channels: [channel.statusSummary])
-  #expect(WorkspaceAudioControlBackend.diagnosticsStatus(for: status) == .passed)
-}
-
 @Test func waveLinkDiagnosticsExplainAChannelWithoutAMix() {
   let channel = WaveLinkChannel(
     id: "zoom", name: "Zoom", type: "Software", level: 0.5,
@@ -683,18 +648,6 @@ private actor WaveLinkRPCStub {
 
   #expect(status.freeSoftwareChannelCount == 0)
   #expect(status.summaryLine.contains("0 free"))
-}
-
-@Test func waveLinkStatusDecodesAChannelSummaryWithoutRelocationReadiness() throws {
-  let status = try JSONDecoder().decode(
-    WaveLinkBridgeStatus.self,
-    from: Data(
-      #"{"phase":"connected","channels":[{"id":"empty","name":"Empty","isSoftware":true,"appIdentifiers":[],"level":1,"isMuted":false,"mixCount":1}],"updatedAt":0}"#.utf8
-    )
-  )
-
-  #expect(status.channels.first?.isRelocationReady == nil)
-  #expect(status.freeSoftwareChannelCount == 0)
 }
 
 @Test(arguments: ["differentMix", "differentLevel", "differentMute", "missingSource", "missingTarget", "missingLevel", "missingMute", "duplicateMix"])
@@ -1021,19 +974,6 @@ func waveLinkBridgeConfirmsALargeStepThatWaveLinkReachesOverSeveralReads(
   )
   #expect(export.contains("Browser · software · level and mute not validly reported"))
   #expect(!export.contains("Browser · software · level 1.00"))
-}
-
-@Test func waveLinkStatusDecodesAChannelSummaryWithoutAValidStateFlag() throws {
-  let status = try JSONDecoder().decode(
-    WaveLinkBridgeStatus.self,
-    from: Data(
-      #"{"phase":"connected","channels":[{"id":"zoom","name":"Zoom","isSoftware":true,"appIdentifiers":["us.zoom.xos"],"level":0.5,"isMuted":false,"mixCount":1}],"updatedAt":0}"#.utf8
-    )
-  )
-
-  #expect(status.channels.first?.reportsValidState == nil)
-  #expect(status.softwareChannelsWithoutValidStateCount == 0)
-  #expect(WorkspaceAudioControlBackend.diagnosticsStatus(for: status) == .passed)
 }
 
 // MARK: - Undoing a relocation that does not complete

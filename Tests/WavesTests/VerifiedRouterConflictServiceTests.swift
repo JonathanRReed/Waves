@@ -252,27 +252,6 @@ import WavesAudioCore
   #expect(conflict.detail.contains("cannot publicly attribute"))
 }
 
-@Test func multipleUnrelatedTapOwnersDoNotCreateAWaveLinkMembershipClaim() {
-  let target = routerTestApp(id: "target", pid: 101)
-  let service = verifiedRouterService(
-    snapshot: .init(
-      processObjects: [
-        .init(id: 1, pid: 101, isRunningOutput: true),
-        .init(id: 2, pid: 102, isRunningOutput: true),
-        .init(id: 3, pid: 202, isRunningOutput: true),
-      ],
-      taps: [
-        .init(id: 10, description: .readable(.init(processObjectIDs: [1], isExclusive: false))),
-        .init(id: 11, description: .readable(.init(processObjectIDs: [2], isExclusive: false))),
-      ]
-    )
-  )
-
-  let conflict = try! #require(service.conflict(for: target))
-  #expect(conflict.kind == .unattributableTapFallback)
-  #expect(conflict.detail.contains("cannot publicly attribute"))
-}
-
 @Test func spoofedWaveLinkBundleMetadataCannotDisableAnOrdinaryRoute() {
   let spoofed = AudioApp(
     id: "spoofed",

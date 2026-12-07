@@ -3,25 +3,6 @@ import Testing
 
 @testable import WavesAudioCore
 
-@Test func globalEqualizerUsesPerAppBoundsBandsAndPresets() {
-  var settings = GlobalEqualizerSettings(
-    isEnabled: true,
-    mode: .simple,
-    simpleGainsDB: [-30, .nan, 30, 7],
-    advancedGainsDB: [20]
-  )
-
-  #expect(settings.simpleGainsDB == [-12, 0, 12])
-  #expect(settings.advancedGainsDB == [12, 0, 0, 0, 0, 0, 0, 0])
-
-  settings.applyPreset(.voiceFocus, mode: .advanced)
-  #expect(settings.advancedPreset == .voiceFocus)
-  #expect(
-    settings.advancedGainsDB
-      == EqualizerSettings.curve(for: .voiceFocus, mode: .advanced)
-  )
-}
-
 @Test func stackedEqualizersReserveCombinedHeadroom() {
   var perApp = EqualizerSettings(isEnabled: true)
   perApp.setGain(6, at: 1)

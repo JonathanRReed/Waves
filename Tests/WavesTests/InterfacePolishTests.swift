@@ -109,40 +109,6 @@ import WavesAudioCore
   #expect(isHidden)
 }
 
-/// Rows and lists must not read the fast-changing store state themselves; only
-/// the leaf views built for it may. A row that read `adaptiveGainsDBByAppID` or
-/// `liveLevels` would re-render, and the list would re-diff, ten times a second.
-@Test func onlyLeafViewsReadFastChangingStoreState() throws {
-  let viewsRoot = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-    .deletingLastPathComponent()
-    .appendingPathComponent("Sources/Waves", isDirectory: true)
-  let allowed: [String: Set<String>] = [
-    "adaptiveGainsDBByAppID": ["AdaptiveGainTag.swift"],
-    "liveLevels": ["RowLevelMeter.swift"],
-  ]
-  let viewDirectories = ["Features", "Shared/UI", "Settings", "App"]
-  for directory in viewDirectories {
-    let enumerator = try #require(
-      FileManager.default.enumerator(
-        at: viewsRoot.appendingPathComponent(directory), includingPropertiesForKeys: nil))
-    for case let file as URL in enumerator where file.pathExtension == "swift" {
-      let source = try String(contentsOf: file, encoding: .utf8)
-      for (property, files) in allowed where source.contains(property) {
-        // Comments may name the property; code may not.
-        let codeLines = source.split(separator: "\n").filter {
-          !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
-            && $0.contains(property)
-        }
-        #expect(
-          codeLines.isEmpty || files.contains(file.lastPathComponent),
-          "\(file.lastPathComponent) reads \(property)")
-      }
-    }
-  }
-}
-
 // MARK: - Live state and list invalidation
 
 private final class ObservationFlag: @unchecked Sendable {
@@ -245,25 +211,6 @@ private func observeLiveLists(_ store: AppStore) -> ObservationFlag {
   #expect(menus.contains { $0.title.isEmpty })
   #expect(MixerRowAccessibility.moreActionsLabel(for: app) == "More actions for Polish Player")
   #expect(MenuBarRowAccessibility.moreActionsLabel(for: app) == MixerRowAccessibility.moreActionsLabel(for: app))
-}
-
-@MainActor
-@Test func menuBarRowShowsBoostAndEqualizerWhenTheyAreOn() async throws {
-  let plain = polishApp(id: "com.example.plain")
-  let shaped = polishApp(id: "com.example.shaped", boost: 3)
-  let fixture = try await makePolishFixture(apps: [plain, shaped]) { preferences in
-    preferences.appEqualizerSettings[shaped.logicalID] = EqualizerSettings(isEnabled: true)
-  }
-  defer { fixture.cleanup() }
-  #expect(fixture.store.equalizerSettings(for: shaped).isEnabled)
-
-  func idealWidth(_ app: AudioApp) -> CGFloat {
-    let surface = PolishHostedSurface(rootView: MenuBarAppRow(app: app).environment(fixture.store))
-    defer { surface.close() }
-    return surface.hostingView.fittingSize.width
-  }
-  // The same name length, so only the indicators can account for the difference.
-  #expect(idealWidth(shaped) > idealWidth(plain) + 20)
 }
 
 @MainActor

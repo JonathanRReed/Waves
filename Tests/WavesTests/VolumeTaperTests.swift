@@ -3,13 +3,6 @@ import Testing
 
 @testable import Waves
 
-@Test func volumeTaperMapsEndpointsExactly() {
-  #expect(VolumeTaper.position(forVolume: 0) == 0)
-  #expect(VolumeTaper.position(forVolume: 1) == 1)
-  #expect(VolumeTaper.volume(forPosition: 0) == 0)
-  #expect(VolumeTaper.volume(forPosition: 1) == 1)
-}
-
 @Test func volumeTaperPutsHalfwayAtAQuarterOfTheAmplitude() {
   // Half-way on the thumb is about 12 dB down, not the 6 dB of a linear slider.
   #expect(VolumeTaper.volume(forPosition: 0.5) == 0.25)

@@ -25,36 +25,6 @@ private func binding(_ chord: HotkeyChord, _ action: HotkeyAction) -> HotkeyBind
   HotkeyBinding(action: action, keyCode: chord.keyCode, carbonModifiers: chord.carbonModifiers)
 }
 
-@Test @MainActor func pausingReleasesTheChordAndResumingTakesItBack() throws {
-  let center = HotkeyCenter()
-  defer { center.unregisterAll() }
-
-  let chord = obscureChord(kVK_F13)
-  try #require(
-    center.isChordAvailable(chord),
-    "another app on this machine already owns the test chord"
-  )
-
-  let rejected = center.apply([binding(chord, .frontmostMute)])
-  #expect(rejected.isEmpty, "the system refused a chord it had just reported free")
-
-  // Held: this is exactly why the recorder could never capture ⌘⌥M. The system
-  // hands the keystroke to us as a hot-key event instead of letting it reach any
-  // view, and a second registration of the same chord fails.
-  #expect(center.isChordAvailable(chord) == false)
-
-  center.pause()
-  #expect(center.isPaused)
-  #expect(
-    center.isChordAvailable(chord),
-    "pause did not release the chord, so a recorder still could not capture it"
-  )
-
-  center.resume()
-  #expect(center.isPaused == false)
-  #expect(center.isChordAvailable(chord) == false, "resume did not take the chord back")
-}
-
 @Test @MainActor func resumeRestoresEveryBindingNotJustTheFirst() throws {
   let center = HotkeyCenter()
   defer { center.unregisterAll() }

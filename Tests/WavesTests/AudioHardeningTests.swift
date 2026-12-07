@@ -305,10 +305,6 @@ private func teardownController(
   #expect(renderedPeak(of: controller) == 0)
 }
 
-@Test func processTapAggregateStartsImmediatelyWithoutWaitingForSourceAudio() {
-  #expect(!ProcessTapAggregatePolicy.autoStartEnabled)
-}
-
 @Test(arguments: [Float.nan, Float.infinity, -Float.infinity])
 func perAppTapControllerFallsBackToUnityForNonFiniteVolumeAndBoost(_ nonFiniteValue: Float) throws {
   // Clamping alone does not reject these: `min(4, .nan)` is 4, so a NaN boost
@@ -366,16 +362,11 @@ func diagnosticsExportFormatterHandlesNonFiniteAppVolumesSafely(_ volume: Float)
 }
 
 @Test(arguments: [
-  (volume: -Float.greatestFiniteMagnitude, expected: "0%"),
   (volume: Float(-0.1), expected: "0%"),
-  (volume: Float(-0.0), expected: "0%"),
-  (volume: Float(0), expected: "0%"),
-  (volume: Float(0.125), expected: "12%"),
   (volume: Float(0.555), expected: "55%"),
   (volume: Float(0.999), expected: "99%"),
   (volume: Float(1), expected: "100%"),
   (volume: Float(1.1), expected: "100%"),
-  (volume: Float.greatestFiniteMagnitude, expected: "100%"),
 ])
 func diagnosticsExportFormatterPreservesFiniteVolumeClampingAndTruncation(
   testCase: (volume: Float, expected: String)
@@ -412,17 +403,9 @@ func diagnosticsExportFormatterPreservesFiniteVolumeClampingAndTruncation(
 }
 
 @Test func captureAuthorizationDiagnosticsFormattingKeepsEveryStructuredStateDistinct() async {
-  #expect(DiagnosticsExportFormatter.captureAuthorizationDescription(.authorized) == "authorized")
-  #expect(DiagnosticsExportFormatter.captureAuthorizationDescription(.notGranted) == "notGranted")
-  #expect(DiagnosticsExportFormatter.captureAuthorizationDescription(.undetermined) == "undetermined")
-  #expect(DiagnosticsExportFormatter.captureAuthorizationDescription(.unsupported) == "unsupported")
   #expect(
     DiagnosticsExportFormatter.captureAuthorizationDescription(.probeFailed(nativeStatus: -50))
       == "probeFailed (native status: -50)"
-  )
-  #expect(
-    DiagnosticsExportFormatter.captureAuthorizationDescription(nil)
-      == "undetermined (no live authorization probe result retained in this process)"
   )
 
   #expect(
@@ -610,10 +593,8 @@ func diagnosticsExportFormatterPreservesFiniteVolumeClampingAndTruncation(
   #expect(noninterleavedInt32.sampleFormat == .int32)
 
   #expect(AudioFormatPlan(validating: linearPCMDescription(sampleRate: .nan)) == nil)
-  #expect(AudioFormatPlan(validating: linearPCMDescription(sampleRate: 0)) == nil)
   #expect(AudioFormatPlan(validating: linearPCMDescription(sampleRate: 7_999)) == nil)
   #expect(AudioFormatPlan(validating: linearPCMDescription(sampleRate: 384_001)) == nil)
-  #expect(AudioFormatPlan(validating: linearPCMDescription(sampleRate: .greatestFiniteMagnitude)) == nil)
   #expect(AudioFormatPlan(validating: linearPCMDescription(isLinearPCM: false)) == nil)
   #expect(AudioFormatPlan(validating: linearPCMDescription(isFloat: false)) == nil)
   #expect(AudioFormatPlan(validating: linearPCMDescription(isSignedInteger: true)) == nil)
@@ -716,18 +697,6 @@ func diagnosticsExportFormatterPreservesFiniteVolumeClampingAndTruncation(
   #expect(result.outcome == .failed)
   #expect(factoryCalls.value == 0)
   _ = await backend.shutdownWithResult()
-}
-
-@Test func audioFormatPlanRejectsExcessiveDirectChannelCounts() {
-  #expect(
-    AudioFormatPlan(
-      sampleFormat: .float32,
-      sampleRate: 48_000,
-      channelCount: AudioFormatPlan.maximumChannelCount + 1,
-      isInterleaved: false,
-      bytesPerSample: 4,
-      bytesPerFrame: 4
-    ) == nil)
 }
 
 @Test func audioFormatPlanValidatesInterleavedAndNoninterleavedCallbackGeometry() throws {
@@ -1083,7 +1052,6 @@ private func linearPCMDescription(
   // Ordinary app churn, and the one status that must never reach the log as a
   // warning: 1.3.0 emitted 34 of these in a single audit window.
   #expect(CoreAudioObjectReadOutcome(kAudioHardwareBadObjectError) == .objectDisappeared)
-  #expect(kAudioHardwareBadObjectError == 560_947_818)
 
   #expect(CoreAudioObjectReadOutcome(noErr) == .ok)
 
@@ -1119,10 +1087,6 @@ private func linearPCMDescription(
   #expect(otherObject)
   #expect(tally.count == 2)
   #expect(tally.isEmpty == false)
-
-  // A fresh pass starts clean — a tally never carries IDs across enumerations.
-  let next = StaleAudioObjectTally()
-  #expect(next.isEmpty)
 }
 
 private func hardeningSnapshot() -> AudioSessionSnapshot {

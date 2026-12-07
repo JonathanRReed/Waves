@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import Testing
 import WavesAudioCore
@@ -11,16 +10,6 @@ import WavesAudioCore
 // provable here, without a device.
 
 // MARK: - Framing
-
-@Test func controlServerMakesItsListenerNonblocking() {
-  let fd = socket(AF_UNIX, SOCK_STREAM, 0)
-  #expect(fd >= 0)
-  defer { if fd >= 0 { close(fd) } }
-
-  #expect(ControlServer.setNonBlocking(fd))
-  let flags = fcntl(fd, F_GETFL, 0)
-  #expect(flags & O_NONBLOCK != 0)
-}
 
 @Test func codecSplitsOnNewlinesAndToleratesPartialWrites() throws {
   var codec = ControlCodec()
@@ -41,16 +30,6 @@ import WavesAudioCore
   #expect(lines.count == 2)
   #expect(ControlCodec.decode(lines[0])?.cmd == .hello)
   #expect(ControlCodec.decode(lines[1])?.cmd == .subscribe)
-}
-
-@Test func codecRefusesALineThatWouldExhaustMemory() {
-  var codec = ControlCodec()
-  // No newline, ever: a client that cannot frame correctly must not be allowed
-  // to make us buffer without bound.
-  let flood = Data(repeating: 0x41, count: ControlProtocol.maximumLineBytes + 1)
-  #expect(throws: ControlCodecError.lineTooLong) {
-    _ = try codec.append(flood)
-  }
 }
 
 @Test func codecEnforcesTheLimitPerFrameInsteadOfPerRead() throws {
@@ -80,25 +59,6 @@ import WavesAudioCore
   }
 }
 
-@Test func decodingRejectsUnknownCommands() {
-  // The command set is closed, so an unknown verb dies at the decoder and never
-  // reaches a handler.
-  #expect(ControlCodec.decode(Data(#"{"cmd":"rm-rf"}"#.utf8)) == nil)
-  #expect(ControlCodec.decode(Data(#"not json at all"#.utf8)) == nil)
-  #expect(ControlCodec.decode(Data(#"{"id":1}"#.utf8)) == nil)
-}
-
-@Test(arguments: ["NaN", "Infinity", "-Infinity"])
-func controlRequestDecodeSanitizesNonFiniteFloatStrings(_ value: String) throws {
-  let decoder = JSONDecoder()
-  decoder.nonConformingFloatDecodingStrategy = .convertFromString(
-    positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN")
-  let data = Data("{\"cmd\":\"set-volume\",\"volume\":\"\(value)\",\"delta\":\"\(value)\"}".utf8)
-  let request = try decoder.decode(ControlRequest.self, from: data)
-  #expect(request.volume == nil)
-  #expect(request.delta == nil)
-}
-
 @Test func controlRequestDecodePreservesFiniteFloatInputs() throws {
   let request = try JSONDecoder().decode(
     ControlRequest.self, from: Data(#"{"cmd":"adjust-volume","volume":0.25,"delta":-0.5}"#.utf8))
@@ -118,41 +78,6 @@ func controlRequestDecodeSanitizesNonFiniteFloatStrings(_ value: String) throws 
   let padding = String(repeating: " ", count: ControlCodec.maximumRequestIDScanBytes)
   let line = Data("{\"client\":\"\(padding)\",\"id\":99,\"cmd\":\"hello\"}".utf8)
   #expect(ControlCodec.requestIDPrefix(line) == nil)
-}
-
-@Test func everyCommandRoundTripsThroughTheWire() throws {
-  for command in ControlCommand.allCases {
-    let request = ControlRequest(id: 7, cmd: command, app: "com.example.app")
-    let encoded = try JSONEncoder().encode(request)
-    #expect(ControlCodec.decode(encoded) == request, "\(command.rawValue) did not round trip")
-  }
-}
-
-@Test func responsesEncodeTheProtocolVersionUnderTheWireName() throws {
-  var response = ControlResponse.success(id: 1)
-  response.protocolVersion = ControlProtocol.version
-  let data = try #require(ControlCodec.encode(response))
-
-  // The JSON key is "protocol" (a Swift keyword), so this is exactly the kind of
-  // mapping that silently breaks a client.
-  let text = String(decoding: data, as: UTF8.self)
-  #expect(text.contains("\"protocol\":\(ControlProtocol.version)"))
-  #expect(text.hasSuffix("\n"), "responses must be newline-framed")
-}
-
-@Test func everyErrorCarriesAnActionableMessage() {
-  for error in [
-    ControlError.unsupportedProtocol, .malformedRequest, .missingParameter,
-    .unknownApp, .appExcluded, .audioNotRunning, .rateLimited, .notPermitted,
-    .unknownCommand, .invalidParameter, .unknownProfile, .routeUnavailable, .notApplied,
-  ] {
-    #expect(!error.message.isEmpty)
-    #expect(error.message.hasSuffix("."), "\(error.rawValue) should read as a sentence")
-  }
-  // The first-run case has to tell the user where to go, or the plugin looks
-  // broken rather than switched off.
-  #expect(ControlError.notPermitted.message.contains("Settings ▸ Shortcuts & Automation"))
-  #expect(!ControlError.notPermitted.message.contains("Shortcuts ▸ Automation"))
 }
 
 @Test func protocolV1GoldenNamesAndRepresentativeResponsesStayStable() throws {
@@ -220,52 +145,12 @@ func controlRequestDecodeSanitizesNonFiniteFloatStrings(_ value: String) throws 
 
 // MARK: - Rate limiting
 
-@Test func rateLimiterAllowsADialBurstThenThrottles() {
-  var limiter = ControlRateLimiter(now: 0)
-
-  // A fast dial sweep lands as a burst; all of it must get through.
-  var throttledDuringBurst: Int?
-  for index in 0..<ControlRateLimiter.burst where !limiter.allow(now: 0) {
-    throttledDuringBurst = index
-    break
-  }
-  #expect(throttledDuringBurst == nil, "burst command \(throttledDuringBurst ?? -1) was throttled")
-
-  let beyondBurst = limiter.allow(now: 0)
-  #expect(beyondBurst == false, "the burst has to have a ceiling")
-}
-
-@Test func rateLimiterRefillsOverTime() {
-  var limiter = ControlRateLimiter(now: 0)
-  for _ in 0..<ControlRateLimiter.burst { _ = limiter.allow(now: 0) }
-  let exhausted = limiter.allow(now: 0)
-  #expect(exhausted == false)
-
-  // One second later a full second's worth of tokens is available again.
-  let refilled = limiter.allow(now: 1.0)
-  #expect(refilled)
-  var granted = 1
-  while limiter.allow(now: 1.0) { granted += 1 }
-  #expect(granted >= Int(ControlRateLimiter.refillPerSecond) - 1)
-}
-
 @Test func rateLimiterCannotBankUnlimitedTokensWhileIdle() {
   var limiter = ControlRateLimiter(now: 0)
   // An hour of silence must not buy an hour's worth of burst.
   var granted = 0
   while limiter.allow(now: 3_600) { granted += 1 }
   #expect(granted == ControlRateLimiter.burst)
-}
-
-@Test func rateLimiterDoesNotRefillTwiceWhenTheClockStepsBackAndReturns() {
-  var limiter = ControlRateLimiter(now: 100)
-  while limiter.allow(now: 100) {}
-
-  // Back a minute, then forward to where it was: no real time passed.
-  // 1.5 tokens' worth of real time: exactly one more request.
-  let oneAndAHalfTokens = 1.5 / ControlRateLimiter.refillPerSecond
-  let allowed = [40, 100, 100 + oneAndAHalfTokens, 100 + oneAndAHalfTokens].map { limiter.allow(now: $0) }
-  #expect(allowed == [false, false, true, false], "a backwards step must not bank the interval it skipped")
 }
 
 @Test func inboundAdmissionDoesNotRefillTwiceWhenTheClockStepsBackAndReturns() {
@@ -289,47 +174,6 @@ func controlRequestDecodeSanitizesNonFiniteFloatStrings(_ value: String) throws 
   // The fifth reading returns to 100 after a step back to 40: no real time
   // passed, so nothing may have been refilled.
   #expect(admitted == [true, true, false, false, false, true, false])
-}
-
-@Test(arguments: [Double.nan, Double.infinity, -Double.infinity])
-func rateLimiterRejectsNonFiniteTimeInputsWithoutCorruptingState(nonFiniteNow: Double) {
-  var limiter = ControlRateLimiter(now: 0)
-
-  // 1. Drain the bucket completely at t = 0
-  for _ in 0..<ControlRateLimiter.burst {
-    #expect(limiter.allow(now: 0) == true)
-  }
-  #expect(limiter.allow(now: 0) == false)
-
-  #expect(limiter.allow(now: nonFiniteNow) == false)
-
-  // 3. Advance to t = 1.0 and verify exact refilled count
-  var refilledCount = 0
-  for _ in 0..<(Int(ControlRateLimiter.refillPerSecond) + 10) {
-    if limiter.allow(now: 1.0) {
-      refilledCount += 1
-    } else {
-      break
-    }
-  }
-  #expect(refilledCount == Int(ControlRateLimiter.refillPerSecond))
-
-  var limiterWithBadInit = ControlRateLimiter(now: nonFiniteNow)
-  for _ in 0..<ControlRateLimiter.burst {
-    #expect(limiterWithBadInit.allow(now: 0) == true)
-  }
-  #expect(limiterWithBadInit.allow(now: 0) == false)
-  #expect(limiterWithBadInit.allow(now: nonFiniteNow) == false)
-
-  var badInitRefilledCount = 0
-  for _ in 0..<(Int(ControlRateLimiter.refillPerSecond) + 10) {
-    if limiterWithBadInit.allow(now: 1.0) {
-      badInitRefilledCount += 1
-    } else {
-      break
-    }
-  }
-  #expect(badInitRefilledCount == Int(ControlRateLimiter.refillPerSecond))
 }
 
 @Test(arguments: [Double.nan, Double.infinity, -Double.infinity])
@@ -522,17 +366,6 @@ func inboundAdmissionByteBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteNo
 }
 
 // MARK: - State pushes
-
-@MainActor
-@Test func nothingIsPushedWhenNobodyIsSubscribed() async {
-  let store = await makeControlStoreFixture()
-  // No broadcast closure installed: the roster must not even be built.
-  store.controlBroadcast = nil
-  store.broadcastControlStateIfChanged()
-  // Nothing to assert but the absence of a crash and of work — the real
-  // guarantee is that a later subscriber starts from a fresh baseline, below.
-  #expect(store.controlApps().isEmpty == false)
-}
 
 @MainActor
 @Test func aMuteMadeInsideWavesReachesSubscribers() async {

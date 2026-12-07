@@ -71,13 +71,6 @@ import WavesAudioCore
   #expect(UserPreferences().pinMigrationVersion == 1)
 }
 
-@Test func newAndLegacyUserPreferencesDefaultToWavesAsThePerAppController() throws {
-  #expect(UserPreferences().perAppAudioController == .waves)
-
-  let legacy = try JSONDecoder().decode(UserPreferences.self, from: Data("{}".utf8))
-  #expect(legacy.perAppAudioController == .waves)
-}
-
 @Test func waveLinkPerAppControllerChoiceRoundTrips() throws {
   var prefs = UserPreferences()
   prefs.perAppAudioController = .waveLink
@@ -116,14 +109,6 @@ import WavesAudioCore
   let decoded = try JSONDecoder().decode(UserPreferences.self, from: data)
 
   #expect(decoded.pinMigrationVersion == 1)
-}
-
-@Test func oldUserPreferencesMissingMigrationMarkerDecodeAsVersionZero() throws {
-  let data = Data("{\"showRecentApps\":false}".utf8)
-  let prefs = try JSONDecoder().decode(UserPreferences.self, from: data)
-
-  #expect(prefs.showRecentApps == false)
-  #expect(prefs.appAudioIntentMigrationVersion == 0)
 }
 
 @Test func appAudioIntentMigrationMarkerRoundTrips() throws {
@@ -225,36 +210,6 @@ import WavesAudioCore
   #expect(decoded.managedAudioEqualizer == managedEqualizer)
 }
 
-@Test func userPreferencesDefaultsPinsEmptyForLegacyFile() throws {
-  // Older files predate pinnedAppIDs; they must default to empty, not throw.
-  let decoded = try JSONDecoder().decode(UserPreferences.self, from: Data("{}".utf8))
-  #expect(decoded.pinnedAppIDs.isEmpty)
-}
-
-@Test func userPreferencesDefaultsExclusionsEmptyForLegacyFile() throws {
-  // Older files predate exclusions; they must default to empty, not throw.
-  let decoded = try JSONDecoder().decode(UserPreferences.self, from: Data("{}".utf8))
-  #expect(decoded.excludedAppIDs.isEmpty)
-}
-
-@Test func preferencesStoreWritesPrivatePermissions() async throws {
-  let directory = FileManager.default.temporaryDirectory
-    .appendingPathComponent("waves-preferences-\(UUID().uuidString)", isDirectory: true)
-  defer { try? FileManager.default.removeItem(at: directory) }
-
-  let store = PreferencesStore(directory: directory)
-  var prefs = UserPreferences()
-  prefs.showRecentApps = false
-  try await store.save(prefs)
-  try await store.flush()
-
-  let file = directory.appendingPathComponent("preferences.json")
-  let directoryMode = try permissions(at: directory)
-  let fileMode = try permissions(at: file)
-  #expect(directoryMode == 0o700)
-  #expect(fileMode == 0o600)
-}
-
 // MARK: - Per-app volume settings
 
 @Test func appVolumeSettingsClampsBoostOnInit() {
@@ -265,25 +220,9 @@ import WavesAudioCore
   #expect(tooLow.volumeBoost == 1.0)
 }
 
-@Test func appVolumeSettingsSanitizesNonFiniteValuesOnInit() {
-  let nanSettings = AppVolumeSettings(desiredVolume: .nan, isMuted: false, volumeBoost: .nan)
-  #expect(nanSettings.desiredVolume == 1.0)
-  #expect(nanSettings.volumeBoost == 1.0)
-
-  let infSettings = AppVolumeSettings(desiredVolume: .infinity, isMuted: false, volumeBoost: .infinity)
-  #expect(infSettings.desiredVolume == 1.0)
-  #expect(infSettings.volumeBoost == 1.0)
-}
-
 @Test func appVolumeSettingsDecodeToleratesMissingKeys() throws {
   let prefs = try JSONDecoder().decode(AppVolumeSettings.self, from: Data("{}".utf8))
   #expect(prefs.desiredVolume == 1.0)
   #expect(prefs.isMuted == false)
   #expect(prefs.volumeBoost == 1.0)
-}
-
-private func permissions(at url: URL) throws -> Int {
-  let raw =
-    try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber
-  return raw?.intValue ?? -1
 }

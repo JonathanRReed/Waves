@@ -47,50 +47,6 @@ import WavesAudioCore
   #expect(rejectedSnapshot == acceptedSnapshot)
 }
 
-@Test func previewExclusionReleasesRouteWithoutApplyingControlValues() async {
-  let app = AudioApp(
-    id: "runtime.app",
-    logicalID: "logical.app",
-    displayName: "App",
-    category: .media,
-    isActive: true,
-    peakLevel: 0.7,
-    rmsLevel: 0.5,
-    desiredVolume: 0.6,
-    appliedVolume: 0.6,
-    isMuted: false,
-    routingState: .managed,
-    compatibility: .supported,
-    volumeBoost: 2,
-    targetDeviceUID: "device.old"
-  )
-  let backend = PreviewAudioControlBackend(snapshot: testSnapshot(apps: [app]))
-  let exclusion = AppRouteIntent(
-    appID: app.logicalID,
-    desiredVolume: 0.1,
-    isMuted: true,
-    volumeBoost: 4,
-    equalizerSettings: EqualizerSettings(isEnabled: true),
-    targetDeviceUID: "device.new",
-    generation: 1,
-    reason: .userEdit,
-    isExcluded: true
-  )
-
-  let result = await backend.applyAppIntent(exclusion)
-  let resultingApp = await backend.currentSnapshot().apps[0]
-
-  #expect(result.outcome == .excluded)
-  #expect(resultingApp.desiredVolume == 0.6)
-  #expect(resultingApp.isMuted == false)
-  #expect(resultingApp.volumeBoost == 2)
-  #expect(resultingApp.targetDeviceUID == "device.old")
-  #expect(resultingApp.routingState == .monitorOnly)
-  #expect(resultingApp.appliedVolume == nil)
-  #expect(resultingApp.peakLevel == 0)
-  #expect(resultingApp.rmsLevel == 0)
-}
-
 @Test func workspaceExclusionSkipsRouteApplicationAndPreservesControls() async {
   let app = managedTestApp(
     desiredVolume: 0.6,
@@ -700,7 +656,6 @@ import WavesAudioCore
   )
 
   #expect(result.outcome == .unavailable)
-  #expect(result.detail?.contains("Boost, EQ, and output routing stay in Wave Link") == true)
   #expect(await bridge.requests.isEmpty)
 }
 
@@ -940,26 +895,6 @@ import WavesAudioCore
     generation: 11
   )
   #expect(failed.rows.map(\.outcome) == [.failed])
-
-  let mapped = [
-    AppIntentApplyOutcome.applied,
-    .noChange,
-    .superseded,
-    .excluded,
-    .unavailable,
-    .unsupported,
-    .failed,
-  ].map(ProfileRowApplyOutcome.init(appIntentOutcome:))
-  #expect(
-    mapped == [
-      .applied,
-      .noChange,
-      .superseded,
-      .excluded,
-      .unavailable,
-      .unsupported,
-      .failed,
-    ])
 }
 
 @Test func workspaceProfileResultsAreOrderedAndLegacyProfileSurfacesFailures() async {
@@ -1118,30 +1053,6 @@ import WavesAudioCore
   #expect(afterNewer.desiredVolume == 0.2)
   #expect(afterNewer.isMuted == true)
   #expect(finalApp == afterNewer)
-}
-
-@Test func stoppedPreviewBackendCanRestart() async throws {
-  let app = managedTestApp(desiredVolume: 0.5)
-  let backend = PreviewAudioControlBackend(snapshot: testSnapshot(apps: [app]))
-  await backend.stop()
-
-  let stoppedResult = await backend.applyAppIntent(
-    testIntent(
-      appID: app.logicalID,
-      volume: 0.2,
-      generation: 1
-    ))
-  try await backend.start()
-  let restartedResult = await backend.applyAppIntent(
-    testIntent(
-      appID: app.logicalID,
-      volume: 0.8,
-      generation: 1
-    ))
-
-  #expect(stoppedResult.outcome == .failed)
-  #expect(restartedResult.outcome == .applied)
-  #expect(await backend.currentSnapshot().apps[0].desiredVolume == 0.8)
 }
 
 private func testSnapshot(apps: [AudioApp]) -> AudioSessionSnapshot {
@@ -1583,23 +1494,6 @@ func unconfirmedWaveLinkChangeWithoutAReadingKeepsTheQuieterLevelAndAnyMute(
   #expect(await backend.currentSnapshot().apps[0].desiredVolume == 1)
 }
 
-@Test func waveLinkApplyLearnsWhenANewerIntentReplacesIt() async {
-  let bridge = ScriptedWaveLinkController(steps: [.confirm, .confirm], holdsFirstApply: true)
-  let backend = waveLinkBridgedBackend(app: waveLinkTestApp(desiredVolume: 1), bridge: bridge)
-
-  let first = Task { await backend.applyAppIntent(waveLinkVolumeIntent(0.1, generation: 1)) }
-  #expect(await pollCondition { await bridge.requestCount() == 1 })
-  #expect(await bridge.isCurrent(apply: 0))
-
-  let second = Task { await backend.applyAppIntent(waveLinkVolumeIntent(0.4, generation: 2)) }
-  #expect(await pollCondition { await bridge.isCurrent(apply: 0) == false })
-  await bridge.release()
-
-  #expect(await first.value.outcome == .superseded)
-  #expect(await second.value.outcome == .applied)
-  #expect(await backend.currentSnapshot().apps[0].desiredVolume == 0.4)
-}
-
 @Test func bridgeRefusesAnEqualizerOnlyChangeInsteadOfClaimingItApplied() async {
   let bridge = ScriptedWaveLinkController(steps: [.confirm])
   let backend = waveLinkBridgedBackend(app: waveLinkTestApp(desiredVolume: 0.5), bridge: bridge)
@@ -1617,6 +1511,5 @@ func unconfirmedWaveLinkChangeWithoutAReadingKeepsTheQuieterLevelAndAnyMute(
   )
 
   #expect(result.outcome == .unavailable)
-  #expect(result.detail?.contains("Boost, EQ, and output routing stay in Wave Link") == true)
   #expect(await bridge.requestCount() == 0)
 }

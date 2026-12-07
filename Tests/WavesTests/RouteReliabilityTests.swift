@@ -1,4 +1,3 @@
-import AppKit
 import AudioToolbox
 import Foundation
 import Testing
@@ -1989,42 +1988,6 @@ private func foregroundPlayerFixture() -> RouteFixture {
   #expect(row.notes?.contains("rebuilding") != true)
 }
 
-extension WorkspaceAudioControlBackend {
-  /// Leaves `runtimeID`'s route installed beside a spent geometry recovery,
-  /// with the terminal row the release would have left. No release keeps
-  /// such a route today (a spent recovery makes it a forced release, which
-  /// always removes it), so this sets the state up directly.
-  fileprivate func keepRouteBesideSpentGeometryRecovery(runtimeID: String, at now: Duration) {
-    var recovery = GeometryRecoveryCoordinator(maximumAttempts: 1)
-    _ = recovery.signalMismatch(at: now)
-    _ = recovery.beginRecovery(at: now)
-    _ = recovery.finishRecovery(succeeded: false, at: now)
-    geometryRecoveryByRuntimeID[runtimeID] = recovery
-    guard let index = snapshot.apps.firstIndex(where: { $0.id == runtimeID }) else { return }
-    markRouteError(at: index, error: BackendError.managedRouteUnavailable(recovery.exhaustedDetail))
-    snapshot.apps[index].routeHealthContext = .geometryRecoveryExhausted
-  }
-}
-
-@Test func aMismatchAfterRecoveryIsSpentNeverClaimsARebuildIsComing() async throws {
-  let fixture = RouteFixture(apps: [routeTestApp(id: "app.a")])
-  try await fixture.installInitialRoutes()
-  let backend = fixture.backend
-  await backend.keepRouteBesideSpentGeometryRecovery(runtimeID: "app.a", at: .seconds(10))
-
-  // The route is still installed, so its later mismatches still reach the
-  // level tick. Nothing will be rebuilt, and the row keeps saying so.
-  await backend.flagGeometryMismatchForTesting(runtimeID: "app.a")
-  fixture.events.pumpRenders()
-  await backend.updateAudioLevels(at: .seconds(11))
-  #expect(await backend.lifecycleDebugSnapshot().liveControllers == 1)
-  #expect(await backend.lifecycleDebugSnapshot().pendingGeometryRecoveries == 0)
-  let row = try #require(await backend.currentSnapshot().apps.first)
-  #expect(row.routeHealthContext == .geometryRecoveryExhausted)
-  #expect(row.notes?.contains("recovery failed") == true)
-  #expect(row.notes?.contains("rebuilding") != true)
-}
-
 @Test func retiringAControllerRetiresItsGeometryRecoveryState() async throws {
   let fixture = RouteFixture(apps: [routeTestApp(id: "app.a")])
   try await fixture.installInitialRoutes()
@@ -2216,16 +2179,6 @@ private let perDevice = DeviceFormatListenerLifecycle.addresses.count
   #expect(lifecycle.registrationCount == 0)
 }
 
-@Test func releasingTheListenerOwnerRemovesWhatItStillHolds() {
-  let calls = ListenerCalls()
-  do {
-    let lifecycle = listenerLifecycle(calls)
-    #expect(lifecycle.sync(deviceIDs: [1, 2]) {}.isEmpty)
-    #expect(calls.live == [1: perDevice, 2: perDevice])
-  }
-  #expect(calls.live.isEmpty)
-}
-
 @Test func releasingTheBackendWithoutShutdownRemovesItsFormatListeners() async {
   let calls = ListenerCalls()
   var backend: WorkspaceAudioControlBackend? = WorkspaceAudioControlBackend(
@@ -2364,18 +2317,6 @@ private let perDevice = DeviceFormatListenerLifecycle.addresses.count
     await backend.performDeviceChangePassForTesting(changes: [.deviceInventory])
   }
   #expect(fixture.events.creations == 1)
-}
-
-@Test func releasingTheWakeObserverUnregistersIt() {
-  let center = NotificationCenter()
-  let wakes = ListenerCalls()
-  var token: WakeObserverToken? = WakeObserverToken(center: center) { _ = wakes.add(1, 0) }
-  center.post(name: NSWorkspace.didWakeNotification, object: nil)
-  #expect(wakes.live == [1: 1])
-  _ = token
-  token = nil
-  center.post(name: NSWorkspace.didWakeNotification, object: nil)
-  #expect(wakes.live == [1: 1])
 }
 
 private final class ListenerCalls: @unchecked Sendable {

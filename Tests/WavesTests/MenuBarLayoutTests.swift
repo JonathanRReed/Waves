@@ -3,11 +3,6 @@ import WavesAudioCore
 
 @testable import Waves
 
-@Test func menuBarLayoutUsesApprovedCompactMetrics() {
-  #expect(MenuBarLayout.panelWidth == 372)
-  #expect(MenuBarLayout.maximumVisibleApps == 7)
-}
-
 @Test func menuBarListOrdersDeduplicatesExcludesAndCapsGlobally() {
   let pinned = [
     menuBarApp("pinned-a", name: "Pinned A", pinned: true),

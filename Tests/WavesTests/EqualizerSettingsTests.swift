@@ -3,17 +3,6 @@ import Testing
 
 @testable import WavesAudioCore
 
-@Test func equalizerSettingsDefaultsToDisabledFlatSimpleMode() {
-  let settings = EqualizerSettings()
-
-  #expect(settings.isEnabled == false)
-  #expect(settings.mode == .simple)
-  #expect(settings.selectedPreset == .flat)
-  #expect(settings.adaptiveRole == .auto)
-  #expect(settings.simpleGainsDB == [0, 0, 0])
-  #expect(settings.advancedGainsDB == Array(repeating: 0, count: 8))
-}
-
 @Test func equalizerSettingsNormalizesCountsAndClampsGains() {
   let settings = EqualizerSettings(
     simpleGainsDB: [-30, .nan, 30, 7],

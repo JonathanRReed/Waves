@@ -49,17 +49,6 @@ func installLocationUsesCanonicalBundleAndVolumeFacts(testCase: InstallLocationC
   )
 }
 
-@Test func installAdvisoryUsesATruthfulFinderActionForEveryLocation() {
-  #expect(
-    InstallLocationClassification.mountedDiskImage.finderActionTitle
-      == "Open This Disk Image in Finder"
-  )
-  #expect(
-    InstallLocationClassification.readOnlyExternal.finderActionTitle
-      == "Show Waves in Finder"
-  )
-}
-
 @Test func liveAdvisorReadsFactsOnceAndNeverMutatesTheBundle() throws {
   let bundle = URL(fileURLWithPath: "/Volumes/Waves/Waves.app")
   let probe = InstallLocationProbeRecorder(

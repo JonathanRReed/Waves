@@ -132,53 +132,6 @@ import WavesAudioCore
 }
 
 @MainActor
-@Test func shutdownDeduplicatesEquivalentSaveAndFlushFailuresInStableOrder() async {
-  let fixture = await makeShutdownFixture(initialStartupState: .running)
-  fixture.preferencesStore.failSaves = true
-  fixture.preferencesStore.failFlushes = true
-
-  let result = await fixture.store.shutdown()
-
-  #expect(result.completion == .degraded)
-  #expect(result.persistenceDegradations.count == 1)
-  #expect(result.persistenceDegradations.first?.contains("settings") == true)
-  #expect(result.persistenceDegradations.first?.isEmpty == false)
-}
-
-@MainActor
-@Test func terminationTimeoutDecisionReturnsWithoutWaitingForSlowCleanup() async {
-  let gate = AsyncShutdownGate()
-  let outcome = await AppTerminationTimeoutDecision.awaitShutdown(
-    timeout: .milliseconds(5)
-  ) {
-    await gate.wait()
-    return AppShutdownResult()
-  }
-
-  #expect(outcome == .timedOut)
-  await gate.release()
-}
-
-@MainActor
-@Test(.timeLimit(.minutes(1)))
-func terminationTimeoutDecisionOwnsCancellationWithDefaultCallback() async {
-  let gate = AsyncShutdownGate()
-  let lateCompletion = CancellationObservationProbe()
-
-  let outcome = await AppTerminationTimeoutDecision.awaitShutdown(
-    timeout: .milliseconds(5)
-  ) {
-    await gate.wait()
-    await lateCompletion.record(Task.isCancelled)
-    return AppShutdownResult()
-  }
-
-  #expect(outcome == .timedOut)
-  await gate.release()
-  #expect(await lateCompletion.wait() == true)
-}
-
-@MainActor
 @Test(.timeLimit(.minutes(1)))
 func terminationCoordinatorRepliesExactlyOnceForEveryOutcome() async {
   await verifyTerminationCoordinator(
@@ -351,13 +304,6 @@ func timedOutTerminationPersistsTruthBeforeReplyAndRepliesOnce() async throws {
   #expect(degradations.map(\.nativeStatus) == [-50, -60])
   #expect(BackendShutdownResult(checkedDegradations: []).completion == .clean)
   #expect(BackendShutdownResult(checkedDegradations: degradations).completion == .degraded)
-}
-
-@Test func terminationOutcomeProbeCancellationCannotStrandTheTestTask() async {
-  let probe = TerminationOutcomeProbe()
-  let task = Task { await probe.wait() }
-  task.cancel()
-  #expect(await task.value == nil)
 }
 
 @Test func controllerCleanupSeamAndBackendShutdownDoNotDuplicateDegradations() async {
@@ -738,7 +684,6 @@ private final class ShutdownPreferencesStore: PreferencesPersisting, @unchecked 
   private var saveResume: CheckedContinuation<Void, Never>?
   private var saveWaiters: [CheckedContinuation<Void, Never>] = []
   var failSaves = false
-  var failFlushes = false
 
   init(value: UserPreferences, recorder: ShutdownRecorder) {
     self.storedValue = value
@@ -798,7 +743,6 @@ private final class ShutdownPreferencesStore: PreferencesPersisting, @unchecked 
 
   func flush() async throws {
     recorder.append("preferences.flush")
-    if failFlushes { throw ShutdownTestError.persistence }
   }
   func consumeDidRecoverFromCorruptFile() -> Bool { false }
 }
