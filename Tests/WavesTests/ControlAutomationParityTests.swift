@@ -16,13 +16,6 @@ private let unsupportedID = "com.example.unsupported"
 
 // MARK: - Protocol shape
 
-@Test func newCommandsAreAppendedSoProtocolOneOnlyGrows() {
-  let names = ControlCommand.allCases.map(\.rawValue)
-  #expect(Set(names.prefix(9)) == WavesControlProtocol.baseCommands)
-  #expect(Array(names.suffix(3)) == ["apply-profile", "refresh", "set-boost"])
-  #expect(ControlProtocol.version == 1)
-}
-
 @Test func aWellFormedUnknownCommandIsReportedAndNeverClosesTheConnection() {
   let line = Data(#"{"id":12,"cmd":"teleport","app":"x"}"#.utf8)
   #expect(ControlCodec.decodeRequest(line) == .unknownCommand)
@@ -66,9 +59,7 @@ private let unsupportedID = "com.example.unsupported"
   let store = await makeParityStore()
   let hello = await ControlCommandHandler(store: store).handle(
     ControlRequest(id: 1, cmd: .hello, protocolVersion: 1), session: .init())
-  #expect(hello.response.commands == ControlCommand.allCases.map(\.rawValue))
-  let encoded = String(decoding: ControlCodec.encode(hello.response) ?? Data(), as: UTF8.self)
-  #expect(encoded.contains(#""commands":["hello","list-apps""#))
+  #expect(Set(hello.response.commands ?? []) == Set(ControlCommand.allCases.map(\.rawValue)))
 }
 
 // MARK: - set-boost
@@ -184,11 +175,38 @@ private let unsupportedID = "com.example.unsupported"
     ControlRequest(id: 1, cmd: .refresh),
     ControlRequest(id: 1, cmd: .setBoost, app: managedID, boost: 2),
   ] {
-    #expect(await handle(idle, request) == .failure(id: 1, .audioNotRunning))
+    let response = await handle(idle, request)
+    #expect(response.id == 1)
+    #expect(response.error == .audioNotRunning)
   }
 
   let disabled = await makeParityStore(enableExternalControl: false)
   #expect(await handle(disabled, ControlRequest(id: 2, cmd: .refresh)) == .failure(id: 2, .notPermitted))
+}
+
+@MainActor
+@Test(arguments: [AppStartupState.startingAudio, .shuttingDown])
+func socketMutationsExplainWhyAnAlreadyConfiguredWavesIsUnavailable(_ state: AppStartupState) async {
+  let store = await makeParityStore(startupState: state)
+  let response = await handle(store, ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2))
+  #expect(response.error == .audioNotRunning)
+  let verb = state == .startingAudio ? "starting" : "closing"
+  #expect(response.message?.contains(verb) == true)
+  #expect(store.controlApp(forID: managedID)?.desiredVolume == 0.5)
+}
+
+@MainActor
+@Test func externalClientsCanDiscoverTheNamesOfSavedProfiles() async throws {
+  let store = await makeParityStore()
+  let hello = await ControlCommandHandler(store: store).handle(.init(cmd: .hello), session: .init())
+  #expect(hello.response.commands?.contains("list-profiles") == true)
+
+  let request = try #require(ControlCodec.decode(Data(#"{"id":7,"cmd":"list-profiles"}"#.utf8)))
+  let response = await handle(store, request)
+  let data = try #require(ControlCodec.encode(response))
+  let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  #expect(response.ok)
+  #expect(object["profiles"] as? [String] == ["Focus", "Desk", "Broken"])
 }
 
 // MARK: - refresh

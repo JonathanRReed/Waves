@@ -3,6 +3,7 @@ import Foundation
 
 public enum WavesControlProtocol {
   public static let version = 1
+  /// Maximum request payload before the newline.
   public static let maximumLineBytes = 64 * 1024
   public static let ioTimeoutSeconds: TimeInterval = 5
   /// `apply-profile` and `refresh` reply only once Waves has finished, which
@@ -83,6 +84,7 @@ public enum WavesCTLCommand: Equatable, Sendable {
   case mute(app: String, muted: Bool)
   case toggle(app: String)
   case boost(app: String, value: Double)
+  case profiles
   case profile(name: String)
   case refresh
   case watch
@@ -91,16 +93,16 @@ public enum WavesCTLCommand: Equatable, Sendable {
 
   public static func parse(_ arguments: [String]) throws -> WavesCTLCommand {
     guard let command = arguments.first else {
-      throw WavesCTLValidationError.usage(WavesCTLUsage.text)
+      throw WavesCTLValidationError.usage("Choose a command.")
     }
 
     switch command {
     case "help", "--help", "-h":
-      guard arguments.count == 1 else { throw WavesCTLValidationError.usage(WavesCTLUsage.text) }
+      guard arguments.count == 1 else { throw WavesCTLValidationError.usage("Help takes no arguments.") }
       return .help
 
     case "apps":
-      guard arguments.count == 1 else { throw WavesCTLValidationError.usage(WavesCTLUsage.text) }
+      guard arguments.count == 1 else { throw WavesCTLValidationError.usage("usage: wavesctl apps") }
       return .apps
 
     case "icon":
@@ -151,6 +153,10 @@ public enum WavesCTLCommand: Equatable, Sendable {
       }
       return .boost(app: arguments[1], value: value)
 
+    case "profiles":
+      guard arguments.count == 1 else { throw WavesCTLValidationError.usage("usage: wavesctl profiles") }
+      return .profiles
+
     case "profile":
       // Joined so `wavesctl profile Deep Work` works without quotes.
       let name = arguments.dropFirst().joined(separator: " ")
@@ -175,7 +181,7 @@ public enum WavesCTLCommand: Equatable, Sendable {
       return .raw(object)
 
     default:
-      throw WavesCTLValidationError.usage(WavesCTLUsage.text)
+      throw WavesCTLValidationError.usage("Unknown command: \(WavesCTLTerminalText.sanitized(command))")
     }
   }
 
@@ -225,6 +231,8 @@ public enum WavesCTLCommand: Equatable, Sendable {
         "id": .number(Double(id)), "cmd": .string("set-boost"), "app": .string(app),
         "boost": .number(value),
       ]
+    case .profiles:
+      return ["id": .number(Double(id)), "cmd": .string("list-profiles")]
     case .profile(let name):
       return ["id": .number(Double(id)), "cmd": .string("apply-profile"), "profile": .string(name)]
     case .refresh:
@@ -295,6 +303,7 @@ public enum WavesCTLUsage {
       unmute <app-id>            Unmute an app
       toggle <app-id>            Toggle an app's mute
       boost  <app-id> <1|2|3|4>  Set an app's boost (Waves 1.8 or later)
+      profiles                   List saved profile names
       profile <name>             Apply a profile by name (Waves 1.8 or later)
       refresh                    Rescan running apps (Waves 1.8 or later)
       watch                      Subscribe and print state changes until interrupted
@@ -431,6 +440,9 @@ public struct DarwinWavesControlSocketSystem: WavesControlSocketSystem {
 }
 
 public final class WavesControlSocketClient {
+  // Requests are capped at 64 KiB; replies may fill the server's 2 MiB output queue.
+  private static let maximumResponseLineBytes = 2 * 1024 * 1024
+
   private let fd: Int32
   private let system: any WavesControlSocketSystem
   private var buffer = Data()
@@ -458,6 +470,10 @@ public final class WavesControlSocketClient {
     system.close(fd)
   }
 
+  public func setReadTimeout(seconds: TimeInterval) throws {
+    try system.setTimeout(fd, option: SO_RCVTIMEO, seconds: seconds)
+  }
+
   public func send(_ object: [String: WavesControlJSONValue]) throws {
     var payload = try encodeJSONObject(object)
     payload.append(0x0A)
@@ -481,13 +497,13 @@ public final class WavesControlSocketClient {
   public func receive() throws -> [String: WavesControlJSONValue] {
     while true {
       if let object = try popBufferedLine() { return object }
+      guard buffer.count <= Self.maximumResponseLineBytes else {
+        throw WavesCTLTransportError.oversizedFrame
+      }
 
       switch system.read(fd, maximumBytes: 8192) {
       case .data(let data):
         buffer.append(data)
-        if buffer.firstIndex(of: 0x0A) == nil, buffer.count > WavesControlProtocol.maximumLineBytes {
-          throw WavesCTLTransportError.oversizedFrame
-        }
       case .eof:
         throw WavesCTLTransportError.unexpectedEOF
       case .failed(let code):
@@ -514,7 +530,7 @@ public final class WavesControlSocketClient {
     let line = buffer[..<newline]
     buffer.removeSubrange(...newline)
 
-    guard line.count <= WavesControlProtocol.maximumLineBytes else {
+    guard line.count <= Self.maximumResponseLineBytes else {
       throw WavesCTLTransportError.oversizedFrame
     }
 

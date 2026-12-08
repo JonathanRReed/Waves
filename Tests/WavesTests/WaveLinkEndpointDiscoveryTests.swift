@@ -317,6 +317,35 @@ struct WaveLinkLoopbackSessionTests {
     #expect(await session.connectionDescription == nil)
   }
 
+  @Test func waveLinkSessionReconnectsOnTheFirstSequenceAfterARestart() async throws {
+    let original = try TestJSONRPCServer()
+    let replacement = try TestJSONRPCServer(
+      applicationInfo: #"{"appID":"EWL","interfaceRevision":1,"version":"3.3.0"}"#
+    )
+    defer {
+      original.close()
+      replacement.close()
+    }
+    let gate = TestPeerGate()
+    let session = WaveLinkLoopbackSession(
+      candidateProvider: {
+        gate.isAllowed ? [.init(pid: 1, port: original.port)] : [.init(pid: 2, port: replacement.port)]
+      },
+      peerVerifier: { gate.isAllowed ? $0.pid == 1 : $0.pid == 2 },
+      idleCloseDelay: .seconds(60)
+    )
+    _ = try await session.request(method: "getChannels", params: nil)
+    await session.endSequence()
+    gate.reject()
+    original.close()
+
+    let connection = try await session.connect()
+    #expect(connection.applicationInfo.version == "3.3.0")
+    _ = try await session.request(method: "getChannels", params: nil)
+    #expect(replacement.receivedMethods == ["getApplicationInfo", "getChannels"])
+    await session.close()
+  }
+
   @Test func waveLinkSessionNeverFollowsAHandshakeRedirect() async throws {
     let target = try TestJSONRPCServer()
     defer { target.close() }

@@ -47,6 +47,7 @@ enum ControlCommand: String, Codable, CaseIterable, Sendable {
   case applyProfile = "apply-profile"
   case refresh
   case setBoost = "set-boost"
+  case listProfiles = "list-profiles"
 }
 
 struct ControlRequest: Codable, Equatable, Sendable {
@@ -241,6 +242,7 @@ struct ControlResponse: Codable, Equatable, Sendable {
   var muted: Bool?
   var boost: Float?
   var profile: ControlProfileResult?
+  var profiles: [String]?
   /// Every command this build accepts, in `hello`. Absent from builds before
   /// 1.8.0, which accept only the original nine.
   var commands: [String]?
@@ -250,7 +252,7 @@ struct ControlResponse: Codable, Equatable, Sendable {
 
   enum CodingKeys: String, CodingKey {
     case id, ok, error, message, event, app, apps, changed, volume, muted, icon
-    case boost, profile, commands
+    case boost, profile, profiles, commands
     case protocolVersion = "protocol"
     case appVersion = "appVersion"
     case build
