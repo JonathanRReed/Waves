@@ -114,9 +114,19 @@ public enum AppDiscoveryPolicy {
   public static func isManageableApp(
     named displayName: String,
     bundleID: String?,
-    bundlePath: String? = nil
+    bundlePath: String? = nil,
+    executablePath: String? = nil
   ) -> Bool {
     let token = [bundleID ?? "", displayName].joined(separator: " ").lowercased()
+
+    // An XPC service works for the app that launched it, under whatever name
+    // that app gives it (WebKit names its web views after the host, such as
+    // "Raycast Main"), so the name markers below cannot catch it.
+    if [bundlePath, executablePath].contains(where: { path in
+      path.map { URL(fileURLWithPath: $0).pathComponents.contains { $0.hasSuffix(".xpc") } } ?? false
+    }) {
+      return false
+    }
 
     // Nested app bundles are helpers owned by the outer app, not independent
     // mixer sources. Zoom's caphost.app is the concrete failure this prevents:
