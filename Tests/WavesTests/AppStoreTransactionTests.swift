@@ -3403,7 +3403,7 @@ private let profileTestHeadphones = AudioDevice(
   #expect(!fixture.store.consumeSaveCurrentMixRequest())
 }
 
-private func transactionTestApp(
+func transactionTestApp(
   id: String = "test.app",
   pid: Int32 = 42,
   bundleID: String? = nil,
@@ -3432,7 +3432,7 @@ private func transactionTestApp(
   )
 }
 
-private func transactionRuntimeIdentity(
+func transactionRuntimeIdentity(
   pid: Int32,
   startTimeSeconds: UInt64
 ) -> AppRuntimeIdentity {
@@ -3461,12 +3461,12 @@ private func transactionRuntimeProbe(identity: AppRuntimeIdentity) -> RuntimePro
   )
 }
 
-private func transactionTestDevice() -> AudioDevice {
+func transactionTestDevice() -> AudioDevice {
   AudioDevice(id: "device.current", name: "Current Device", kind: .builtInOutput)
 }
 
 @MainActor
-private func makeTransactionFixture(
+func makeTransactionFixture(
   apps: [AudioApp],
   device: AudioDevice,
   intent: PersistedAppAudioIntent? = nil,
@@ -3559,7 +3559,7 @@ private func makeTransactionFixture(
   )
 }
 
-private struct TransactionFixture {
+struct TransactionFixture {
   let store: AppStore
   let backend: TransactionBackend
   let preferencesStore: TransactionPreferencesStore
@@ -3567,7 +3567,7 @@ private struct TransactionFixture {
   let sessionStore: TransactionSessionStore
 }
 
-private func transactionSnapshot(apps: [AudioApp], device: AudioDevice) -> AudioSessionSnapshot {
+func transactionSnapshot(apps: [AudioApp], device: AudioDevice) -> AudioSessionSnapshot {
   AudioSessionSnapshot(
     apps: apps,
     currentDevice: device,
@@ -3590,7 +3590,7 @@ private func transactionSnapshot(apps: [AudioApp], device: AudioDevice) -> Audio
   )
 }
 
-private actor TransactionBackend: AudioControlBackend {
+actor TransactionBackend: AudioControlBackend {
   nonisolated let deviceChangeEvents: AsyncStream<Void> = AsyncStream { $0.finish() }
 
   private var snapshot: AudioSessionSnapshot
@@ -4076,7 +4076,7 @@ private actor URLProfileWaveLinkController: WaveLinkControlling {
   }
 }
 
-private final class TransactionPreferencesStore: PreferencesPersisting, @unchecked Sendable {
+final class TransactionPreferencesStore: PreferencesPersisting, @unchecked Sendable {
   var value = UserPreferences()
   var saveError: Error?
 
@@ -4151,7 +4151,7 @@ private final class TransactionPreferencesStore: PreferencesPersisting, @uncheck
   func consumeDidRecoverFromCorruptFile() -> Bool { false }
 }
 
-private final class TransactionProfilesStore: ProfilesPersisting, @unchecked Sendable {
+final class TransactionProfilesStore: ProfilesPersisting, @unchecked Sendable {
   var value = Profile.defaults
   var saveError: Error?
   var suspendFirstSave = false
@@ -4205,7 +4205,7 @@ private final class TransactionProfilesStore: ProfilesPersisting, @unchecked Sen
   }
 }
 
-private final class TransactionSessionStore: SessionPersisting, @unchecked Sendable {
+final class TransactionSessionStore: SessionPersisting, @unchecked Sendable {
   var value: AudioSessionSnapshot?
   private let lock = NSLock()
   private var saves = 0
@@ -4221,7 +4221,7 @@ private final class TransactionSessionStore: SessionPersisting, @unchecked Senda
   func consumeDidRecoverFromCorruptFile() -> Bool { false }
 }
 
-private final class TransactionDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
+final class TransactionDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
   var value = DeviceVolumePresets()
   var saveCount = 0
   var saveError: Error?
@@ -4237,7 +4237,7 @@ private final class TransactionDevicePresetsStore: DeviceVolumePresetsPersisting
 }
 
 @MainActor
-private final class TransactionLoginItemService: LoginItemServicing {
+final class TransactionLoginItemService: LoginItemServicing {
   var status = LoginItemStatus(
     isEnabled: false,
     isUserIntentEnabled: false,
@@ -4338,24 +4338,47 @@ private final class TransactionLoginItemService: LoginItemServicing {
 }
 
 @MainActor
-@Test func unmanagedAppsAreNotRoutedMidDrag() async {
-  // Applying to an unmanaged app can build — or rebuild — a tap and aggregate
-  // device. Mid-drag that is an audible dropout, so intermediate nudges are
-  // restricted to routes that already exist; the commit does that work once.
+@Test func anUnmanagedAppIsRoutedOnceAtTheFirstDragMovement() async {
+  // Sound follows the handle from the first movement. Building a route mid-drag
+  // is an audible dropout, so the gesture builds it once and never rebuilds.
+  let device = transactionTestDevice()
+  var app = transactionTestApp(desiredVolume: 0.4)
+  app.routingState = .live
+  let fixture = makeTransactionFixture(apps: [app], device: device, suspendFirstIntent: true)
+
+  fixture.store.setDesiredVolume(0.5, for: app)
+  await fixture.backend.waitUntilFirstIntentIsSuspended()
+  // Values that arrive while the route is being built are sent once it exists.
+  fixture.store.setDesiredVolume(0.6, for: app)
+  fixture.store.setDesiredVolume(0.7, for: app)
+  await fixture.backend.resumeFirstIntent()
+  await waitUntil { fixture.store.lifecycleSnapshot.ownedOperationCount == 0 }
+  await fixture.store.drainAppIntentTransactions()
+
+  let midDrag = await fixture.backend.recordedIntents().map(\.desiredVolume)
+  #expect(midDrag.first == 0.5)
+  #expect(midDrag.last == 0.7)
+  #expect(fixture.preferencesStore.value.appAudioIntents[app.logicalID] == nil)
+
+  fixture.store.commitDesiredVolume(for: app)
+  await fixture.store.drainAppIntentTransactions()
+  #expect(fixture.preferencesStore.value.appAudioIntents[app.logicalID]?.desiredVolume == 0.7)
+}
+
+@MainActor
+@Test func aGrabThatNeverMovesLeavesAnUnmanagedAppAlone() async {
   let device = transactionTestDevice()
   var app = transactionTestApp(desiredVolume: 0.4)
   app.routingState = .live
   let fixture = makeTransactionFixture(apps: [app], device: device)
 
-  fixture.store.setDesiredVolume(0.7, for: app)
+  // Mouse-up with no value change in between.
+  fixture.store.commitDesiredVolume(for: app)
   await fixture.store.drainAppIntentTransactions()
 
   #expect(await fixture.backend.recordedIntents().isEmpty)
-
-  // The commit still routes it, so nothing is lost.
-  fixture.store.commitDesiredVolume(for: app)
-  await fixture.store.drainAppIntentTransactions()
-  #expect(await fixture.backend.recordedIntents().last?.desiredVolume == 0.7)
+  #expect(fixture.store.session.apps.first?.routingState == .live)
+  #expect(fixture.preferencesStore.value.appAudioIntents[app.logicalID] == nil)
 }
 
 @MainActor

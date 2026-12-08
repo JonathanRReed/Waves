@@ -80,6 +80,16 @@ extension AppStore {
   /// changes, so a steady scene triggers no redraws.
   func refreshLiveLinger() {
     let liveNow = Set(visibleAppsUnordered.lazy.filter(isLive).map(\.logicalID))
+    let previous = audibleAppIDs
+    audibleAppIDs = liveNow
+    let stopped = previous.subtracting(liveNow)
+    if !stopped.isEmpty {
+      let now = Date()
+      var stamps = lastAudibleAt
+      for id in stopped { stamps[id] = now }
+      lastAudibleAt = stamps
+    }
+    soloMuteNewlyAudibleApps(liveNow.subtracting(previous))
     var next = recentlyLiveIDs
 
     // Audible now: keep it, and cancel any pending "drop it" task.

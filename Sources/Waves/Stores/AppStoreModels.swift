@@ -74,6 +74,27 @@ struct ProfileSoundNotes: Equatable, Sendable {
   var isEmpty: Bool { sentences.isEmpty }
 }
 
+/// The volume an app had before the user's last volume change, kept for one
+/// step of undo. It belongs to the output the change was heard on: on another
+/// output that level means something else.
+struct VolumeUndo: Equatable {
+  let volume: Float
+  let outputUID: String?
+}
+
+/// "Hear only this app": the other apps Waves muted for it.
+///
+/// Solo mutes are session-only. Their ownership is the same automatic-mute
+/// ownership a call mute uses, so a user mute, a profile row that sets mute,
+/// exclusion or quitting takes the app back from solo.
+struct SoloSession: Equatable {
+  var appID: String
+  /// Every app solo muted, whether or not it still owns that mute.
+  var mutedAppIDs: Set<String> = []
+  /// Apps the user muted or unmuted during solo. Solo leaves them alone.
+  var userChangedAppIDs: Set<String> = []
+}
+
 struct MixRestorePoint: Equatable {
   /// Name of the profile whose application created this restore point.
   let profileName: String

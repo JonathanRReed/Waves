@@ -53,6 +53,19 @@ struct MenuBarAppListSnapshot: Equatable, Sendable {
   func items(in group: MenuBarAppGroup) -> [MenuBarAppItem] {
     items.filter { $0.group == group }
   }
+
+  /// The same rows in the same order with current app values. A row whose app
+  /// is gone is dropped; no row is added.
+  func refreshed(from apps: [AudioApp]) -> MenuBarAppListSnapshot {
+    let current = Dictionary(apps.map { ($0.logicalID, $0) }, uniquingKeysWith: { first, _ in first })
+    return MenuBarAppListSnapshot(
+      items: items.compactMap { item in
+        current[item.id].map { MenuBarAppItem(app: $0, group: item.group) }
+      },
+      hiddenCount: hiddenCount,
+      overflowFocus: overflowFocus
+    )
+  }
 }
 
 enum MenuBarLayout {
@@ -112,9 +125,17 @@ enum MenuBarLayout {
       append(recent, group: .recent)
     }
 
-    let visible = Array(all.prefix(maximumVisibleApps))
-    let hiddenCount = max(0, all.count - visible.count)
-    let hiddenGroups = Set(all.dropFirst(visible.count).map(\.group))
+    var visible = Array(all.prefix(maximumVisibleApps))
+    // A playing app always gets a row, even when pins fill the budget.
+    if !visible.contains(where: { $0.group == .live }),
+      let playing = all.first(where: { $0.group == .live })
+    {
+      visible[visible.count - 1] = playing
+    }
+    let visibleIDs = Set(visible.map(\.id))
+    let hidden = all.filter { !visibleIDs.contains($0.id) }
+    let hiddenCount = hidden.count
+    let hiddenGroups = Set(hidden.map(\.group))
     let overflowFocus: SourceFilter? =
       if hiddenGroups.count > 1 {
         .running

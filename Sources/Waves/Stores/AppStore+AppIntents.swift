@@ -167,13 +167,24 @@ extension AppStore {
     if let projection = start.projection {
       applyOptimisticProjection(projection, toAppID: appID)
     }
+    if reason == .userEdit, overrides.isExcluded != true,
+      let app = session.apps.first(matchingAppKey: appID),
+      app.routingState != .managed, app.routeHealthContext == nil
+    {
+      connectingGenerations[appID] = start.intent.generation
+    }
 
     let backend = backend
     let deviceIDAtSubmission = currentDeviceID
     let task = Task { @MainActor [weak self] in
       let backendResult = await backend.applyAppIntent(start.intent)
       guard let self else { return backendResult }
-      defer { self.appIntentCoordinator.settleAppTask(token: start.token) }
+      defer {
+        self.appIntentCoordinator.settleAppTask(token: start.token)
+        if self.connectingGenerations[appID] == start.intent.generation {
+          self.connectingGenerations.removeValue(forKey: appID)
+        }
+      }
       return await self.finishAppIntentTransaction(
         start: start,
         backendResult: backendResult,
@@ -631,6 +642,7 @@ extension AppStore {
 
   func supersedeAppIntentWork(forAppID appID: String) {
     appIntentCoordinator.supersedeApp(appID)
+    connectingGenerations.removeValue(forKey: appID)
   }
 
   func setDesiredVolume(_ value: Float, for app: AudioApp) {
@@ -648,9 +660,41 @@ extension AppStore {
 
     let finiteValue = value.isFinite ? value : 1.0
     let clamped = max(0, min(1, finiteValue))
+    let startsGesture = appIntentCoordinator.pendingVolume(for: appID) == nil
+    if startsGesture {
+      volumeGestureOrigins[appID] = session.apps.first(matchingAppKey: appID)?.desiredVolume
+      heldMenuBarAppList = menuBarAppList
+    }
     appIntentCoordinator.setPendingVolume(clamped, for: appID)
     applyPendingVolumeProjection(forAppID: appID)
     scheduleVolumeTransaction(clamped, forAppID: appID)
+    if startsGesture {
+      startRouteForVolumeGesture(clamped, forAppID: appID)
+    }
+  }
+
+  /// Builds an unmanaged app's route at the first slider event, so the sound
+  /// follows the handle instead of jumping at mouse-up. Only a value change
+  /// reaches this: a grab that never moves builds nothing and leaves the app
+  /// unmanaged, rather than leaving a route behind that nobody asked for.
+  private func startRouteForVolumeGesture(_ value: Float, forAppID appID: String) {
+    guard let app = session.apps.first(matchingAppKey: appID),
+      app.routingState != .managed, app.routeHealthContext == nil
+    else { return }
+    let build = startAppIntentTransaction(
+      forAppID: appID,
+      overrides: AppIntentOverrides(desiredVolume: value),
+      reason: .userEdit,
+      persistencePolicy: .none,
+      feedbackPolicy: .none,
+      optimistic: false
+    )
+    startOwnedOperation { store in
+      _ = await build.value
+      // Values from while the route was being built were not sent.
+      guard let latest = store.appIntentCoordinator.pendingVolume(for: appID) else { return }
+      store.scheduleVolumeTransaction(latest, forAppID: appID)
+    }
   }
 
   /// Pushes an in-flight slider value to the audio engine while the drag is
@@ -680,8 +724,8 @@ extension AppStore {
     // Only nudge a route that already exists. Applying to an unmanaged app can
     // fall into the branch that builds a tap and an aggregate device — and if a
     // helper process appears mid-drag the same branch *rebuilds* them, which is
-    // an audible dropout in the middle of the gesture. The commit does that work
-    // once, at the end, where a brief interruption is expected.
+    // an audible dropout in the middle of the gesture. The gesture's first
+    // event builds the route once; nudges never do.
     guard session.apps.first(matchingAppKey: appID)?.routingState == .managed else { return }
 
     let token = appIntentCoordinator.beginVolumeDebounce(for: appID)
@@ -727,13 +771,22 @@ extension AppStore {
     // reinstate an intermediate value.
     appIntentCoordinator.cancelVolumeDebounce(for: appID)
     let pendingValue = appIntentCoordinator.takePendingVolume(for: appID)
+    let origin = volumeGestureOrigins.removeValue(forKey: appID)
+    heldMenuBarAppList = nil
+    // A mouse-up after a grab that never moved has nothing to commit, and must
+    // not start managing an app nobody adjusted.
+    guard immediateValue != nil || pendingValue != nil else { return }
+    let current = session.apps.first(matchingAppKey: appID) ?? app
     let rawTarget =
       immediateValue.flatMap { $0.isFinite ? $0 : nil }
       ?? pendingValue.flatMap { $0.isFinite ? $0 : nil }
-      ?? session.apps.first(matchingAppKey: appID)?.desiredVolume
-      ?? app.desiredVolume
+      ?? current.desiredVolume
     let finiteTarget = rawTarget.isFinite ? rawTarget : 1.0
     let target = max(0, min(1, finiteTarget))
+    let before = origin ?? current.desiredVolume
+    if reason == .userEdit, abs(before - target) >= Self.volumeUndoTolerance {
+      volumeUndo[appID] = VolumeUndo(volume: before, outputUID: current.targetDeviceUID ?? currentDeviceID)
+    }
     startAppIntentTransaction(
       forAppID: appID,
       overrides: AppIntentOverrides(desiredVolume: target),
@@ -762,6 +815,7 @@ extension AppStore {
     guard !isExcluded(app) else { return }
     if reason != .automation {
       appIntentCoordinator.releaseAutomaticMute(for: app.logicalID)
+      solo?.userChangedAppIDs.insert(app.logicalID)
     }
     startAppIntentTransaction(
       forAppID: app.logicalID,
