@@ -252,6 +252,25 @@ enum AppRuntimeDiscovery {
     URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
   }
 
+  static func canonicalPaths(_ paths: Set<String>) -> Set<String> {
+    Set(paths.map(canonicalPath))
+  }
+
+  /// Whether an app is playing: a process in its family runs output, or a
+  /// helper inside its bundle does. The second is the only signal for
+  /// Chromium and Electron apps, whose audio comes from a sandboxed helper
+  /// that NSWorkspace never lists.
+  static func isAudible(
+    familyPIDs: Set<pid_t>,
+    bundlePath: String?,
+    audiblePIDs: Set<pid_t>,
+    canonicalAudibleParentBundlePaths: Set<String>
+  ) -> Bool {
+    if !familyPIDs.isDisjoint(with: audiblePIDs) { return true }
+    guard let bundlePath, !canonicalAudibleParentBundlePaths.isEmpty else { return false }
+    return canonicalAudibleParentBundlePaths.contains(canonicalPath(bundlePath))
+  }
+
   /// Pure transformation for detached discovery work. The input is Sendable and
   /// contains every value that would otherwise require AppKit access.
   static func discoverRunningApps(
@@ -268,7 +287,7 @@ enum AppRuntimeDiscovery {
     // Canonicalize the audible parent paths once. Each canonicalization is an
     // lstat per path component; doing it inside the candidate × audible loop
     // was on the order of a thousand lstats per 8-second pass.
-    let canonicalAudibleParentBundlePaths = Set(audibleParentBundlePaths.map(canonicalPath))
+    let canonicalAudibleParentBundlePaths = canonicalPaths(audibleParentBundlePaths)
 
     let candidateApps =
       runningApps
@@ -322,18 +341,12 @@ enum AppRuntimeDiscovery {
         let category = AppDiscoveryPolicy.inferCategory(bundleID: bundleID, displayName: name)
         let pid = app.pid
         let familyApps = AppRuntimeDiscovery.processFamily(for: app, using: processFamilyIndex)
-        let familyPIDs = Set(familyApps.map(\.pid))
-        // An app is audible if a process in its NSWorkspace family is producing
-        // output, OR — crucially for Chromium/Electron apps — if a helper whose
-        // enclosing top-level app is this app is producing output. The latter is
-        // the only signal that lights up browsers, whose audio is emitted by a
-        // sandboxed "Audio Service" helper that never appears in the family set.
-        let isAudibleByPID = !audiblePIDs.isEmpty && !familyPIDs.isDisjoint(with: audiblePIDs)
-        let isAudibleByBundle =
-          app.bundlePath.map { bundlePath in
-            canonicalAudibleParentBundlePaths.contains(canonicalPath(bundlePath))
-          } ?? false
-        let isAudible = isAudibleByPID || isAudibleByBundle
+        let isAudible = isAudible(
+          familyPIDs: Set(familyApps.map(\.pid)),
+          bundlePath: app.bundlePath,
+          audiblePIDs: audiblePIDs,
+          canonicalAudibleParentBundlePaths: canonicalAudibleParentBundlePaths
+        )
         let isFrontmost = familyApps.contains(where: \.isActive)
         let routeState: RoutingState = isAudible ? .live : .monitorOnly
 

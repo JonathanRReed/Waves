@@ -57,6 +57,10 @@ public struct PersistedAppAudioIntent: Codable, Hashable, Sendable {
 
 public enum AppRouteIntentReason: Hashable, Sendable {
   case userEdit
+  /// One step of a slider drag. It moves the app's existing route without
+  /// re-resolving the app's processes or rechecking other routers; the
+  /// drag's commit, a `.userEdit`, does both.
+  case volumeDrag
   case startupRestore
   case devicePresetRestore
   case profileApply

@@ -7,11 +7,6 @@ struct TapRenderState: Sendable {
   var volumeBoost: Float
   var isMuted: UInt32
   var isActive: UInt32
-  var peakLevel: Float
-  var rmsLevel: Float
-  var analysisRMS: Float
-  var voiceBandEnergy: Float
-  var renderTick: UInt64
 }
 
 /// Callback-shared render state. The backing C11 atomics are allocated during
@@ -26,12 +21,7 @@ final class TapRenderStateBox: @unchecked Sendable {
         initialState.volume,
         initialState.volumeBoost,
         initialState.isMuted,
-        initialState.isActive,
-        initialState.peakLevel,
-        initialState.rmsLevel,
-        initialState.analysisRMS,
-        initialState.voiceBandEnergy,
-        initialState.renderTick
+        initialState.isActive
       )
     else {
       fatalError("Could not allocate callback render state.")
@@ -48,63 +38,43 @@ final class TapRenderStateBox: @unchecked Sendable {
     var volumeBoost: Float = 0
     var isMuted: UInt32 = 0
     var isActive: UInt32 = 0
-    var peakLevel: Float = 0
-    var rmsLevel: Float = 0
-    var analysisRMS: Float = 0
-    var voiceBandEnergy: Float = 0
-    var renderTick: UInt64 = 0
-    WavesAtomicTapRenderStateLoad(
-      state,
-      &volume,
-      &volumeBoost,
-      &isMuted,
-      &isActive,
-      &peakLevel,
-      &rmsLevel,
-      &analysisRMS,
-      &voiceBandEnergy,
-      &renderTick
-    )
-    return TapRenderState(
-      volume: volume,
-      volumeBoost: volumeBoost,
-      isMuted: isMuted,
-      isActive: isActive,
-      peakLevel: peakLevel,
-      rmsLevel: rmsLevel,
-      analysisRMS: analysisRMS,
-      voiceBandEnergy: voiceBandEnergy,
-      renderTick: renderTick
-    )
+    WavesAtomicTapRenderStateLoadControls(state, &volume, &volumeBoost, &isMuted, &isActive)
+    return TapRenderState(volume: volume, volumeBoost: volumeBoost, isMuted: isMuted, isActive: isActive)
   }
 
   func writeVolumeAndMute(volume: Float, volumeBoost: Float, muted: Bool) {
     WavesAtomicTapRenderStateStoreControls(state, volume, volumeBoost, muted ? 1 : 0)
   }
 
-  func writeLevels(
-    peakLevel: Float,
-    rmsLevel: Float,
+  func holdLevels(
+    peak: Float,
+    rms: Float,
+    sourcePeak: Float,
     analysisRMS: Float,
     voiceBandEnergy: Float
   ) {
-    WavesAtomicTapRenderStateStoreLevels(
-      state,
-      peakLevel,
-      rmsLevel,
-      analysisRMS,
-      voiceBandEnergy
-    )
+    WavesAtomicTapRenderStateHoldLevels(state, peak, rms, sourcePeak, analysisRMS, voiceBandEnergy)
   }
 
-  func readLevels() -> (peak: Float, rms: Float) {
-    let current = read()
-    return (current.peakLevel, current.rmsLevel)
+  func clearLevels() {
+    WavesAtomicTapRenderStateClearLevels(state)
+  }
+
+  /// The loudest levels rendered since the previous call. Has one reader: a
+  /// second one would take the peaks the first is waiting for.
+  func takeLevels() -> AudioLevels {
+    var peak: Float = 0
+    var rms: Float = 0
+    var sourcePeak: Float = 0
+    WavesAtomicTapRenderStateTakeLevels(state, &peak, &rms, &sourcePeak)
+    return AudioLevels(peak: peak, rms: rms, sourcePeak: sourcePeak)
   }
 
   func readAdaptiveAnalysis() -> AdaptiveAnalysisLevels {
-    let current = read()
-    return AdaptiveAnalysisLevels(rms: current.analysisRMS, voiceBandEnergy: current.voiceBandEnergy)
+    var rms: Float = 0
+    var voiceBandEnergy: Float = 0
+    WavesAtomicTapRenderStateLoadAnalysis(state, &rms, &voiceBandEnergy)
+    return AdaptiveAnalysisLevels(rms: rms, voiceBandEnergy: voiceBandEnergy)
   }
 
   func markRenderTick() {

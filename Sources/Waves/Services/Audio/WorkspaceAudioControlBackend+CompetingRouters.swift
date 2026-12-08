@@ -136,10 +136,6 @@ extension WorkspaceAudioControlBackend {
         confirmation.relocated
         ? "Moved to Wave Link channel \(confirmation.channelName) so it can have its own level. Boost, EQ, and output routing stay in Wave Link."
         : "Volume and mute go through Wave Link channel \(confirmation.channelName). Boost, EQ, and output routing stay in Wave Link."
-      if intent.isMuted {
-        snapshot.apps[currentIndex].peakLevel = 0
-        snapshot.apps[currentIndex].rmsLevel = 0
-      }
       clearStagedIntentIfCurrent(intent, logicalID: logicalID)
       snapshot.updatedAt = .now
       refreshGlobalRouteHealth()
@@ -390,8 +386,6 @@ extension WorkspaceAudioControlBackend {
     lastRenderTickByAppID.removeValue(forKey: app.logicalID)
     snapshot.apps[index].routingState = .monitorOnly
     snapshot.apps[index].appliedVolume = nil
-    snapshot.apps[index].peakLevel = 0
-    snapshot.apps[index].rmsLevel = 0
     snapshot.apps[index].notes = conflict.detail
     if shouldControlThroughWaveLink(app, conflict: conflict) {
       snapshot.apps[index].routeHealthContext = .waveLinkBridge

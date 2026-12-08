@@ -121,7 +121,7 @@ private func makeController() throws -> PerAppTapController {
   }
   let silent = render(controller, constant(0.5, frames: 64))
   #expect(silent.allSatisfy { $0.bitPattern == Float(0).bitPattern })
-  #expect(controller.getCurrentLevels() == (peak: 0, rms: 0))
+  #expect(controller.takeLevels() == AudioLevels(peak: 0, rms: 0, sourcePeak: 0))
 
   controller.apply(volume: 1, volumeBoost: 1, muted: false)
   let unmute = render(controller, constant(0.5, frames: 64))
@@ -166,14 +166,16 @@ private func makeController() throws -> PerAppTapController {
   let controller = try makeController()
   controller.apply(volume: 0.25, volumeBoost: 1, muted: false)
   _ = render(controller, constant(0.5, frames: 64))
+  _ = controller.takeLevels()
   _ = render(controller, constant(0.5, frames: 64))
 
   let analysis = controller.getAdaptiveAnalysis()
-  let meter = controller.getCurrentLevels()
+  let meter = controller.takeLevels()
 
   #expect(abs(analysis.rms - 0.5) < 1e-5)
   #expect(abs(meter.rms - 0.125) < 1e-5)
   #expect(abs(meter.peak - 0.125) < 1e-5)
+  #expect(abs(meter.sourcePeak - 0.5) < 1e-5)
 }
 
 @Test func silencedAppsReportNoAdaptiveAnalysisWhileFading() throws {

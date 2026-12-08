@@ -453,8 +453,6 @@ extension WorkspaceAudioControlBackend {
           markRouteError(at: index, error: error)
           // Handed back: it plays at its own level, which Waves did not set.
           snapshot.apps[index].appliedVolume = nil
-          snapshot.apps[index].peakLevel = 0
-          snapshot.apps[index].rmsLevel = 0
         }
         publishRouteHolds()
       } else if app.routingState == .error, targetIsAvailable, !app.hasNoAudioCapability,

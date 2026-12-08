@@ -29,6 +29,9 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
   private var adaptiveGainDBByAppID: [String: Float] = [:]
   private var latestAcceptedGenerationByLogicalID: [String: UInt64] = [:]
   private var stagedIntentByLogicalID: [String: AppRouteIntent] = [:]
+  /// Apps whose route a drag moved without the checks a commit runs, so their
+  /// commit cannot be skipped as unchanged.
+  private var routesMovedByDrag: Set<String> = []
   private var legacyGeneration: UInt64 = 0
   private var isStarted = false
   var isShuttingDown = false
@@ -152,9 +155,9 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
   let routeMaintenanceOverride: RouteMaintenanceOverride?
   let verifiedRouterConflictProvider: VerifiedRouterConflictProvider?
   let verifiedRouterActivityProvider: VerifiedRouterActivityProvider?
-  /// Short-lived cache of the audible-process scan. A volume drag fires many
-  /// throttled applies in quick succession; without this each one would re-walk
-  /// the full Core Audio process-object list. 300ms is well under human notice
+  /// Short-lived cache of the audible-process scan. Route work for several apps
+  /// in quick succession (a profile apply) would otherwise re-walk the full
+  /// Core Audio process-object list for each. 300ms is well under human notice
   /// for "a new app just started playing", and stale data only ever delays
   /// folding a brand-new helper into a tap by one tick.
   var audibleCache: (index: AudibleProcessIndex, at: Date)?
@@ -187,6 +190,10 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
 
   nonisolated let deviceChangeEvents: AsyncStream<Void>
   nonisolated let deviceChangeContinuation: AsyncStream<Void>.Continuation
+  nonisolated let outputActivityEvents: AsyncStream<Void>
+  private nonisolated let outputActivityContinuation: AsyncStream<Void>.Continuation
+  /// Nil in tests, which call `outputActivityDidChange()` themselves.
+  private let outputActivityObserver: ProcessRunningStateObserver?
 
   init(
     verifiedRouterConflictProvider: VerifiedRouterConflictProvider? = nil,
@@ -197,6 +204,9 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     self.deviceChangeEvents = stream
     self.deviceChangeContinuation = continuation
+    let (activityStream, activityContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    self.outputActivityEvents = activityStream
+    self.outputActivityContinuation = activityContinuation
     self.intentRouteApplyOverride = nil
     self.shutdownCleanupOverride = nil
     self.routeMaintenanceOverride = nil
@@ -205,6 +215,11 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     self.perAppAudioController = perAppAudioController
     self.waveLinkCompatibilityEnabled = waveLinkCompatibilityEnabled
     self.waveLinkController = WaveLinkControlBridge()
+    self.outputActivityObserver = ProcessRunningStateObserver(
+      selector: kAudioProcessPropertyIsRunningOutput,
+      label: "com.waves.backend.output-activity",
+      logger: Logger(subsystem: "com.jonathanreed.Waves", category: "OutputActivity")
+    )
     self.controllerFactory = nil
     self.processObjectIDResolver = nil
     self.processTargetResolver = nil
@@ -265,6 +280,9 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     let (stream, continuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     self.deviceChangeEvents = stream
     self.deviceChangeContinuation = continuation
+    let (activityStream, activityContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    self.outputActivityEvents = activityStream
+    self.outputActivityContinuation = activityContinuation
     self.snapshot = testingSnapshot
     self.captureAuthorization = captureAuthorization
     self.intentRouteApplyOverride = intentRouteApplyOverride
@@ -275,6 +293,7 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     self.perAppAudioController = perAppAudioController
     self.waveLinkCompatibilityEnabled = waveLinkCompatibilityEnabled
     self.waveLinkController = waveLinkController
+    self.outputActivityObserver = nil
     self.controllerFactory = controllerFactory
     self.processObjectIDResolver = processObjectIDResolver
     self.processTargetResolver = processTargetResolver
@@ -321,6 +340,9 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     startLevelUpdateTask()
     addDeviceChangeListener()
     retainCleanupDegradations(addRouterObservationListeners())
+    outputActivityObserver?.start { [weak self] in
+      Task { await self?.outputActivityDidChange() }
+    }
   }
 
   func lifecycleDebugSnapshot() -> AudioBackendLifecycleDebugSnapshot {
@@ -537,6 +559,8 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     outputDeviceReadinessError = nil
     snapshot = .empty
     finishDeviceChangeContinuationIfNeeded()
+    outputActivityObserver?.stop()
+    outputActivityContinuation.finish()
 
     let result = BackendShutdownResult(checkedDegradations: degradations)
     shutdownResult = result
@@ -679,6 +703,30 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       )
     }
 
+    if intent.reason == .volumeDrag,
+      let controller = controllers[snapshot.apps[acceptedIndex].id],
+      controller.isActive,
+      intent.targetDeviceUID == snapshot.apps[acceptedIndex].targetDeviceUID
+    {
+      controller.apply(volume: intent.desiredVolume, volumeBoost: intent.volumeBoost, muted: intent.isMuted)
+      controller.setEqualizer(intent.equalizerSettings)
+      snapshot.apps[acceptedIndex].desiredVolume = intent.desiredVolume
+      snapshot.apps[acceptedIndex].isMuted = intent.isMuted
+      snapshot.apps[acceptedIndex].volumeBoost = intent.volumeBoost
+      snapshot.apps[acceptedIndex].appliedVolume = intent.isMuted ? 0 : intent.desiredVolume
+      equalizerSettingsByAppID[logicalID] = intent.equalizerSettings
+      routesMovedByDrag.insert(logicalID)
+      clearStagedIntentIfCurrent(intent, logicalID: logicalID)
+      snapshot.updatedAt = .now
+      return AppIntentApplyResult(
+        appID: intent.appID,
+        generation: intent.generation,
+        outcome: .applied,
+        resultingApp: snapshot.apps[acceptedIndex],
+        backendStatus: snapshot.backendStatus
+      )
+    }
+
     if let conflict = competingAudioRouterConflict(
       for: snapshot.apps[acceptedIndex],
       routerActivity: routerActivity
@@ -744,6 +792,7 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       && previousApp.routingState == .managed
       && previousApp.appliedVolume == expectedAppliedVolume
       && controllers[previousApp.id]?.isActive == true
+      && !routesMovedByDrag.contains(logicalID)
 
     if hasNoChanges {
       clearStagedIntentIfCurrent(intent, logicalID: logicalID)
@@ -807,11 +856,8 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       snapshot.apps[currentIndex].hasNoAudioCapability = false
       snapshot.apps[currentIndex].notes = nil
       snapshot.apps[currentIndex].routeHealthContext = nil
-      if intent.isMuted {
-        snapshot.apps[currentIndex].peakLevel = 0
-        snapshot.apps[currentIndex].rmsLevel = 0
-      }
       equalizerSettingsByAppID[logicalID] = intent.equalizerSettings
+      routesMovedByDrag.remove(logicalID)
       clearStagedIntentIfCurrent(intent, logicalID: logicalID)
       snapshot.updatedAt = .now
       refreshGlobalRouteHealth()
@@ -1346,8 +1392,6 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     lastRenderTickByAppID.removeValue(forKey: runtimeID)
     snapshot.apps[index].routingState = .monitorOnly
     snapshot.apps[index].appliedVolume = nil
-    snapshot.apps[index].peakLevel = 0
-    snapshot.apps[index].rmsLevel = 0
     snapshot.apps[index].hasNoAudioCapability = false
     snapshot.apps[index].notes = nil
     snapshot.apps[index].routeHealthContext = nil
@@ -1973,8 +2017,6 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       var retained = previous
       retained.isActive = false
       retained.isProducingOutput = false
-      retained.peakLevel = 0
-      retained.rmsLevel = 0
       if let controller = controllers[retained.id], controller.isActive {
         retained.routingState = .managed
         retained.appliedVolume = retained.isMuted ? 0 : retained.desiredVolume
@@ -2080,11 +2122,60 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     )
   }
 
+  /// Called when some process started or stopped output. Marks rows playing or
+  /// quiet straight away, by the same rule as discovery, and announces the
+  /// change on `outputActivityEvents`. Discovery still owns everything else,
+  /// so rows it explains (a route error, a router conflict, a held app) and
+  /// managed rows keep their state; only their output flag moves.
+  func outputActivityDidChange() {
+    guard isStarted, !isShuttingDown else { return }
+    let audible = audibleProcessIndexProvider?() ?? getAudibleProcesses()
+    audibleCache = (audible, Date())
+    let parentPaths = AppRuntimeDiscovery.canonicalPaths(audible.parentBundlePaths)
+    var changed = false
+    for index in snapshot.apps.indices {
+      let app = snapshot.apps[index]
+      guard !app.hasAmbiguousIdentity, let pid = app.pid else { continue }
+      let isAudible = AppRuntimeDiscovery.isAudible(
+        familyPIDs: [pid],
+        bundlePath: app.runtimeIdentity?.outerBundlePath,
+        audiblePIDs: audible.pids,
+        canonicalAudibleParentBundlePaths: parentPaths
+      )
+      var next = app
+      next.isProducingOutput = isAudible
+      if isAudible { next.isActive = true }
+      if supportsPerAppRouting, app.routeHealthContext == nil, app.notes == nil,
+        !app.isHeldSilentByWaves, controllers[app.id] == nil
+      {
+        if isAudible, app.routingState == .monitorOnly {
+          next.routingState = .live
+          next.appliedVolume = app.isMuted ? 0 : app.desiredVolume
+        } else if !isAudible, app.routingState == .live {
+          next.routingState = .monitorOnly
+        }
+      }
+      guard next != app else { continue }
+      snapshot.apps[index] = next
+      changed = true
+    }
+    guard changed else { return }
+    snapshot.updatedAt = .now
+    outputActivityContinuation.yield()
+  }
+
+  /// Unmanaged apps get no tap, so a `.live` row reports silence. Managed
+  /// levels come straight from the controller's held peaks; this is their
+  /// only reader.
   func audioLevels() async -> [String: AudioLevels] {
     guard !isShuttingDown else { return [:] }
     var result: [String: AudioLevels] = [:]
     for app in snapshot.apps where app.routingState == .managed || app.routingState == .live {
-      result[app.logicalID] = AudioLevels(peak: app.peakLevel, rms: app.rmsLevel)
+      guard app.routingState == .managed, let controller = controllers[app.id], controller.isActive else {
+        result[app.logicalID] = AudioLevels(peak: 0, rms: 0)
+        continue
+      }
+      result[app.logicalID] = controller.takeLevels()
     }
     return result
   }
