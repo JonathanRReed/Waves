@@ -5,6 +5,11 @@ import OSLog
 /// Calls back whenever a per-process Core Audio running state may have
 /// changed: `kAudioProcessPropertyIsRunningInput` or `...IsRunningOutput`.
 ///
+/// macOS 27 never posts those two properties, though their values change.
+/// It does post `kAudioProcessPropertyDevices` in the matching scope within
+/// milliseconds when a process starts or stops IO in that direction, so each
+/// process is observed on both.
+///
 /// One listener on the system's process list, one per process object, and a
 /// slow poll that bounds how long a missed notification can go unnoticed.
 /// Nothing is registered while stopped. All state lives on `queue`, which is
@@ -12,7 +17,7 @@ import OSLog
 final class ProcessRunningStateObserver: @unchecked Sendable {
   static let fallbackPollInterval: DispatchTimeInterval = .seconds(5)
 
-  private let selector: AudioObjectPropertySelector
+  private let processAddresses: [AudioObjectPropertyAddress]
   private let queue: DispatchQueue
   private let logger: Logger
   private var onChange: (@Sendable () -> Void)?
@@ -22,7 +27,14 @@ final class ProcessRunningStateObserver: @unchecked Sendable {
   private var isChangeScheduled = false
 
   init(selector: AudioObjectPropertySelector, label: String, logger: Logger) {
-    self.selector = selector
+    let scope =
+      selector == kAudioProcessPropertyIsRunningInput
+      ? kAudioObjectPropertyScopeInput : kAudioObjectPropertyScopeOutput
+    self.processAddresses = [
+      CoreAudioProcessObjects.address(selector),
+      AudioObjectPropertyAddress(
+        mSelector: kAudioProcessPropertyDevices, mScope: scope, mElement: kAudioObjectPropertyElementMain),
+    ]
     self.queue = DispatchQueue(label: label)
     self.logger = logger
   }
@@ -91,28 +103,30 @@ final class ProcessRunningStateObserver: @unchecked Sendable {
     }
   }
 
-  /// Keeps exactly one running-state listener per live process object.
+  /// Keeps exactly one listener, on every address, per live process object.
   private func syncProcessListeners() {
     let current = Set(CoreAudioProcessObjects.ids())
     for objectID in Set(processListeners.keys).subtracting(current) {
       removeProcessListener(objectID)
     }
     for objectID in current.subtracting(processListeners.keys) {
-      var address = CoreAudioProcessObjects.address(selector)
       let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
         self?.scheduleChange(syncsListeners: false)
       }
-      if AudioObjectAddPropertyListenerBlock(objectID, &address, queue, listener) == noErr {
-        processListeners[objectID] = listener
+      var registered = false
+      for var address in processAddresses {
+        registered = AudioObjectAddPropertyListenerBlock(objectID, &address, queue, listener) == noErr || registered
       }
+      if registered { processListeners[objectID] = listener }
     }
   }
 
   private func removeProcessListener(_ objectID: AudioObjectID) {
     guard let listener = processListeners.removeValue(forKey: objectID) else { return }
-    var address = CoreAudioProcessObjects.address(selector)
     // The object may already be gone; Core Audio drops its listeners with it.
-    AudioObjectRemovePropertyListenerBlock(objectID, &address, queue, listener)
+    for var address in processAddresses {
+      AudioObjectRemovePropertyListenerBlock(objectID, &address, queue, listener)
+    }
   }
 }
 
