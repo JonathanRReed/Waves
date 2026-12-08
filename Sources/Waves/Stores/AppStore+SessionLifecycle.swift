@@ -72,6 +72,7 @@ extension AppStore {
     {
       await restoreDeviceVolumePresets(for: newDeviceID)
     }
+    discardVolumeUndoForChangedOutputs()
 
     persistSessionSnapshot()
     // A device change is not a reason to re-probe capture authorization: the
@@ -138,13 +139,16 @@ extension AppStore {
     includeDevicePreset: Bool
   ) async -> AppIntentApplyResult? {
     guard !preferences.excludedAppIDs.contains(appID),
-      session.apps.contains(where: { $0.logicalID == appID }),
-      let overrides = effectiveRestorationOverrides(
+      let app = session.apps.first(where: { $0.logicalID == appID }),
+      var overrides = effectiveRestorationOverrides(
         forAppID: appID,
         deviceID: deviceID,
         includeDevicePreset: includeDevicePreset
       )
     else { return nil }
+    if isSoloMuted(app) {
+      overrides.isMuted = true
+    }
     let hasPreset =
       includeDevicePreset
       && deviceID.map {
@@ -231,6 +235,7 @@ extension AppStore {
     let mutationTasks: [Task<Void, Never>]
     let appIntentTasks: [Task<AppIntentApplyResult, Never>]
     let persistenceTasks: [Task<Void, Never>]
+    let soloMutedAppIDs: [String]
   }
 
   func shutdown() async -> AppShutdownResult {
@@ -264,6 +269,8 @@ extension AppStore {
       self.appTerminationObserver = nil
     }
     microphoneActivityMonitor.stop()
+    let soloMutedAppIDs = session.apps.filter(isSoloMuted).map(\.logicalID)
+    solo = nil
     let microphoneCallEndHoldTask = microphoneCall.endHoldTask
     microphoneCall = MicrophoneCallState()
 
@@ -311,7 +318,8 @@ extension AppStore {
     return ShutdownSettlingTasks(
       mutationTasks: mutationTasks,
       appIntentTasks: appTransactions,
-      persistenceTasks: persistenceTasks
+      persistenceTasks: persistenceTasks,
+      soloMutedAppIDs: soloMutedAppIDs
     )
   }
 
@@ -345,6 +353,11 @@ extension AppStore {
       let confirmed = await backend.currentSnapshot()
       session = mergedSession(with: confirmed, cached: session)
       syncOnboarding(using: session)
+    }
+    // Solo is a moment, not a choice: the saved session keeps the user's mute.
+    for appID in settlingTasks.soloMutedAppIDs {
+      guard let index = session.apps.firstIndex(matchingAppKey: appID) else { continue }
+      session.apps[index].isMuted = preferences.appAudioIntents[appID]?.isMuted ?? false
     }
 
     let failureMarker = persistenceCoordinator.failureHistory.count
@@ -470,7 +483,13 @@ extension AppStore {
     // A quit app must not keep lingering as "live": cancel its pending linger drop
     // and remove it from the set now, so its row leaves the Live list at once
     // rather than ghosting there for the linger window after the process is gone.
+    if let soloAppID = solo?.appID, matchedIDs.contains(soloAppID) {
+      endSolo()
+    }
     for id in matchedIDs {
+      volumeUndo.removeValue(forKey: id)
+      lastAudibleAt.removeValue(forKey: id)
+      audibleAppIDs.remove(id)
       if let task = lingerRemovalTasks.removeValue(forKey: id) { task.cancel() }
       appIntentCoordinator.clearPendingEqualizer(for: id)
       appIntentCoordinator.cancelEqualizerDebounce(for: id)

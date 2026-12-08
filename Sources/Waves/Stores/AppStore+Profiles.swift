@@ -44,6 +44,9 @@ extension AppStore {
     if purpose == .userProfile, profile.carriesLevels, mixRestorePoint == nil {
       captureMixRestorePoint(before: profile)
     }
+    for entry in profile.entries where entry.desiredVolume != nil {
+      volumeUndo.removeValue(forKey: entry.appID)
+    }
     let excludedAppIDsAtSubmission = Set(preferences.excludedAppIDs)
     // A saved EQ restores the sound, not the app's Adaptive Mix role, which
     // lives in the same settings value.
@@ -666,7 +669,7 @@ extension AppStore {
       // transient mute durable.
       let isAutomaticMute =
         entry.isMuted == nil
-        && session.apps.first(matchingAppKey: entry.appID)?.muteSource == .autoConferencing
+        && session.apps.first(matchingAppKey: entry.appID).map(isAutomaticMute) == true
       let restoredEqualizer = Self.profileRowRestoredSound(entry, row: row) ? entry.equalizer : nil
       return PersistedAppAudioIntent(
         appID: entry.appID,
@@ -946,7 +949,7 @@ extension AppStore {
   /// while a call had media muted would save that mute into a profile or a
   /// restore point, and applying either later would mute the app for good.
   func userMute(for app: AudioApp) -> Bool {
-    guard app.isMuted, app.muteSource == .autoConferencing else { return app.isMuted }
+    guard isAutomaticMute(app) else { return app.isMuted }
     return preferences.appAudioIntents[app.logicalID]?.isMuted ?? false
   }
 
@@ -1004,7 +1007,7 @@ extension AppStore {
     let entries = restorePoint.entries.map { entry -> ProfileEntry in
       guard entry.isMuted == false,
         let app = session.apps.first(matchingAppKey: entry.appID),
-        app.isMuted, app.muteSource == .autoConferencing
+        isAutomaticMute(app)
       else { return entry }
       var entry = entry
       entry.isMuted = nil

@@ -145,6 +145,7 @@ extension AppStore {
     // setAutoPauseMusicEnabled) — every other unmute path lives inside this
     // pass, so bailing outright would strand automatically muted apps.
     guard preferences.autoPauseMusicForConferencing else {
+      callMuteSparedAppIDs = nil
       guard session.apps.contains(where: { $0.isMuted && $0.muteSource == .autoConferencing }) else { return }
       await applyAutomaticConferencingTransition(isConferencingActive: false)
       return
@@ -214,6 +215,7 @@ extension AppStore {
     mutingOnly: Set<String>? = nil
   ) async {
     guard requireAudioRunning() else { return }
+    callMuteSparedAppIDs = isConferencingActive ? sparedAppIDs : nil
     var mutedNames: [String] = []
     var unmutedNames: [String] = []
 

@@ -109,6 +109,22 @@ final class AppStore {
   /// `mixedAudioLevel` still follows the real signal, so the header ribbon eases
   /// down to nothing on its own.
   var recentlyLiveIDs: Set<String> = []
+  /// Apps audible on the last level tick, so `refreshLiveLinger` sees start and
+  /// stop edges without publishing anything per tick.
+  @ObservationIgnored var audibleAppIDs: Set<String> = []
+  /// When each app last stopped being audible. In memory only.
+  var lastAudibleAt: [String: Date] = [:]
+  var volumeUndo: [String: VolumeUndo] = [:]
+  /// Volume at the first slider event of a gesture, keyed by app.
+  @ObservationIgnored var volumeGestureOrigins: [String: Float] = [:]
+  /// Menu bar rows as they stood when a volume gesture began.
+  var heldMenuBarAppList: MenuBarAppListSnapshot?
+  var solo: SoloSession?
+  /// Unmanaged apps whose first user adjustment is building a route, keyed to
+  /// the transaction generation that started it.
+  var connectingGenerations: [String: UInt64] = [:]
+  /// Apps a call mute spares while one is in effect; nil when no call mute is.
+  @ObservationIgnored var callMuteSparedAppIDs: Set<String>?
 
   let backend: any AudioControlBackend
   let loginItemService: any LoginItemServicing
@@ -897,6 +913,7 @@ final class AppStore {
       ),
       optimistic: true
     )
+    discardVolumeUndoForChangedOutputs()
   }
 
   // MARK: - Exclusions (don't-tap escape hatch)
@@ -930,6 +947,7 @@ final class AppStore {
     appIntentCoordinator.cancelEqualizerDebounce(for: appID)
     supersedeAppIntentWork(forAppID: appID)
     appIntentCoordinator.releaseAutomaticMute(for: appID)
+    volumeUndo.removeValue(forKey: appID)
 
     if excluded {
       startAppIntentTransaction(

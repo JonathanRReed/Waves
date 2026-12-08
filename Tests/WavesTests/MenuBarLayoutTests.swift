@@ -50,11 +50,14 @@ import WavesAudioCore
   #expect(snapshot.overflowFocus == nil)
 }
 
-@Test func overflowFocusUsesTheFirstHiddenGroup() {
+@Test func aPlayingAppKeepsARowWhenPinsFillTheBudget() {
   let pinned = (1...7).map {
     menuBarApp("p\($0)", name: "Pinned \($0)", pinned: true)
   }
-  let live = [menuBarApp("live", name: "Live", state: .live)]
+  let live = [
+    menuBarApp("live-a", name: "Live A", state: .live),
+    menuBarApp("live-b", name: "Live B", state: .live),
+  ]
 
   let snapshot = MenuBarLayout.makeAppList(
     pinned: pinned,
@@ -63,8 +66,25 @@ import WavesAudioCore
     isExcluded: { _ in false }
   )
 
+  #expect(snapshot.items.map(\.app.logicalID) == ["p1", "p2", "p3", "p4", "p5", "p6", "live-a"])
+  #expect(snapshot.hiddenCount == 2)
+  #expect(snapshot.overflowFocus == .running)
+}
+
+@Test func overflowFocusUsesTheHiddenGroup() {
+  let pinned = (1...8).map {
+    menuBarApp("p\($0)", name: "Pinned \($0)", pinned: true)
+  }
+
+  let snapshot = MenuBarLayout.makeAppList(
+    pinned: pinned,
+    live: [],
+    recent: [],
+    isExcluded: { _ in false }
+  )
+
   #expect(snapshot.hiddenCount == 1)
-  #expect(snapshot.overflowFocus == .frontmost)
+  #expect(snapshot.overflowFocus == .pinned)
 }
 
 @Test func overflowFocusUsesRunningWhenHiddenAppsSpanGroups() {
