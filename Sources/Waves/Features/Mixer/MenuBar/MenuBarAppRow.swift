@@ -1,98 +1,87 @@
+import AppKit
 import SwiftUI
 import WavesAudioCore
 
-enum MenuBarRowAccessibility {
-  static func moreActionsLabel(for app: AudioApp) -> String {
-    MixerRowAccessibility.moreActionsLabel(for: app)
+/// The one thing a row says beside the app's name.
+enum MenuBarRowStatus: Equatable {
+  case connecting
+  case muted(reason: String)
+  case solo
+  case backTo(Float)
+  case played(Date)
+
+  @MainActor
+  init?(app: AudioApp, store: AppStore) {
+    if store.isConnecting(app) {
+      self = .connecting
+    } else if store.isSoloMuted(app) {
+      self = .muted(reason: "Muted by solo")
+    } else if app.isMuted {
+      self = .muted(reason: app.muteSource == .autoConferencing ? "Muted for call" : "Muted")
+    } else if store.soloAppID == app.logicalID {
+      self = .solo
+    } else if let volume = store.volumeUndoTarget(for: app) {
+      self = .backTo(volume)
+    } else if let date = store.lastAudibleDate(for: app) {
+      self = .played(date)
+    } else {
+      return nil
+    }
   }
 
-  static func volumeValue(for app: AudioApp) -> String {
-    "\(Int((app.desiredVolume * 100).rounded()))%"
+  /// "Played 8s ago", for an app that stopped recently enough to matter.
+  static func playedText(secondsAgo: TimeInterval) -> String? {
+    let seconds = max(0, Int(secondsAgo))
+    if seconds < 60 { return "Played \(seconds)s ago" }
+    if seconds < 600 { return "Played \(seconds / 60)m ago" }
+    return nil
   }
 }
 
 struct MenuBarAppRow: View {
   @Environment(AppStore.self) private var store
   @Environment(\.wavesTheme) private var theme
+  @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let app: AudioApp
-  @State private var animateMuteChange = false
+  @State private var isHovering = false
+  @FocusState private var isMoreFocused: Bool
 
   var body: some View {
-    VStack(spacing: 6) {
-      HStack(spacing: 7) {
-        AppIconView(app: app)
-          .frame(width: 20, height: 20)
+    HStack(spacing: MenuBarLayout.columnSpacing) {
+      AppIconView(app: app, size: MenuBarLayout.iconSize)
 
-        Text(app.displayName)
-          .font(.caption.weight(.medium))
-          .lineLimit(1)
-          .layoutPriority(1)
-
-        RoutingStateDot(app: app)
-
-        // Boost and EQ are only reachable through More here, so say when they
-        // are on, in the main window's colors.
-        if app.volumeBoost > 1 {
-          Text("\(Int(app.volumeBoost))x")
-            .font(.caption2.monospacedDigit().weight(.semibold))
-            .foregroundStyle(theme.accent)
-            .fixedSize()
-            .help("Boost is \(Int(app.volumeBoost))x")
-            .accessibilityLabel("Boost \(Int(app.volumeBoost))x")
+      VStack(alignment: .leading, spacing: 4) {
+        nameLine
+        if let blockedReason {
+          sentence(blockedReason)
+          if MixerRouteControlPolicy(app: app).offersRecovery {
+            RouteRecoveryButton(app: app, compact: false)
+              .font(.system(size: 11))
+          }
+        } else {
+          AppVolumeSlider(app: app, semantics: semantics(for: .volume))
+          if app.routingState == .error, let notes = app.notes {
+            sentence(notes)
+          }
         }
+      }
 
-        if equalizerIsEnabled {
-          Image(systemName: "slider.horizontal.3")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(theme.accent)
-            .help("Equalizer is on")
-            .accessibilityLabel("Equalizer on")
-        }
-
-        AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
-
-        Spacer(minLength: 4)
-
-        Text(MenuBarRowAccessibility.volumeValue(for: app))
-          .font(.caption2.monospacedDigit())
-          .foregroundStyle(.secondary)
-          .frame(width: 34, alignment: .trailing)
-          .contentTransition(.numericText())
-          .animation(
-            reduceMotion ? nil : .snappy(duration: 0.22),
-            value: app.desiredVolume
-          )
-          .accessibilityHidden(true)
-
+      if blockedReason == nil {
         muteButton
-
-        Menu {
-          MixerRowContextMenuItems(app: app, opensMainWindow: true)
-        } label: {
-          Image(systemName: "ellipsis")
-            .frame(width: 22, height: 22)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .wavesHoverHighlight()
-        .accessibilityLabel(MenuBarRowAccessibility.moreActionsLabel(for: app))
-        .help(MixerRowAccessibility.moreActionsHelp)
-      }
-
-      TaperedVolumeSlider(app: app, semantics: volumeSemantics)
-        .padding(.leading, 28)
-    }
-    .overlay(alignment: .bottomLeading) {
-      if showsLevelMeter {
-        RowLevelMeterHost(appID: app.logicalID)
+      } else {
+        Color.clear.frame(width: MenuBarLayout.muteWidth, height: 1)
       }
     }
+    .padding(.vertical, 7)
+    .contentShape(Rectangle())
+    .onHover { isHovering = $0 }
     .contextMenu {
       MixerRowContextMenuItems(app: app, opensMainWindow: true)
     }
+    // Keeps the slider's sort priority inside this row.
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(app.displayName)
     .accessibilityActions {
       ForEach(accessibilityActions) { action in
         Button(action.name) { action.perform() }
@@ -100,61 +89,245 @@ struct MenuBarAppRow: View {
     }
   }
 
+  private var nameLine: some View {
+    let isPlaying = store.isLive(app)
+    return HStack(spacing: 5) {
+      Text(app.displayName)
+        .lineLimit(1)
+        .foregroundStyle(isPlaying || contrast == .increased ? .primary : .secondary)
+        .help(app.displayName)
+
+      if isPlaying {
+        Circle()
+          .fill(Color(nsColor: AppColorStore.shared.color(for: app.bundleID)))
+          .frame(width: 6, height: 6)
+          .accessibilityElement()
+          .accessibilityLabel("Playing")
+      }
+
+      tags
+      status
+
+      Spacer(minLength: 0)
+
+      HStack(spacing: 0) {
+        moreMenu
+        if blockedReason == nil {
+          Text("\(percent(app.desiredVolume))%")
+            .monospacedDigit()
+            .foregroundStyle(isPlaying || contrast == .increased ? .primary : .secondary)
+            .opacity(0.8)
+            .frame(width: 34, alignment: .trailing)
+            .accessibilityHidden(true)
+        }
+      }
+    }
+    .font(.system(size: 12))
+    .frame(height: 16)
+    // Name first, then the slider and mute.
+    .accessibilityElement(children: .contain)
+    .accessibilitySortPriority(100)
+  }
+
+  /// Only what differs from normal.
+  @ViewBuilder
+  private var tags: some View {
+    if app.volumeBoost > 1 {
+      tag(Text("\(Int(app.volumeBoost))x"), help: "Boost is \(Int(app.volumeBoost))x")
+    }
+    if store.equalizerSettings(for: app).isEnabled {
+      tag(Text("EQ"), help: "Equalizer is on")
+    }
+    if app.targetDeviceUID != nil {
+      let device = store.targetDevice(for: app)
+      tag(
+        Text(Image(systemName: device?.menuBarSymbolName ?? "hifispeaker")),
+        help: "Plays on \(device?.name ?? "another output")")
+    }
+    AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
+  }
+
+  private func tag(_ text: Text, help: String) -> some View {
+    text
+      .font(.system(size: 10, weight: .medium))
+      .foregroundStyle(theme.accent)
+      .padding(.horizontal, 4)
+      .frame(height: 14)
+      .background(theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))
+      .fixedSize()
+      .help(help)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(help)
+  }
+
+  @ViewBuilder
+  private var status: some View {
+    Group {
+      switch MenuBarRowStatus(app: app, store: store) {
+      case .connecting:
+        HStack(spacing: 3) {
+          ProgressView().controlSize(.mini)
+          Text("Connecting").foregroundStyle(.secondary)
+        }
+      case .muted(let reason):
+        Text(reason).foregroundStyle(mutedTextColor)
+      case .solo:
+        statusButton("End solo", help: "Unmute the apps solo muted") { store.endSolo() }
+      case .backTo(let volume):
+        statusButton(
+          "Back to \(percent(volume))%", systemImage: "arrow.uturn.backward",
+          help: "Undo the last volume change"
+        ) {
+          store.undoVolumeChange(for: app)
+        }
+      case .played(let date):
+        PlayedAgoText(since: date)
+      case nil:
+        EmptyView()
+      }
+    }
+    .font(.system(size: 11))
+    .lineLimit(1)
+    .fixedSize()
+  }
+
+  private func statusButton(
+    _ title: String, systemImage: String? = nil, help: String, action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 3) {
+        if let systemImage {
+          Image(systemName: systemImage)
+            .font(.system(size: 9, weight: .semibold))
+            .accessibilityHidden(true)
+        }
+        Text(title).monospacedDigit()
+      }
+      .foregroundStyle(theme.accent)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel("\(title) for \(app.displayName)")
+    .help(help)
+  }
+
+  /// Shown on hover or keyboard focus, in a slot that is always there.
+  private var moreMenu: some View {
+    Menu {
+      MixerRowContextMenuItems(app: app, opensMainWindow: true)
+    } label: {
+      Label(MixerRowAccessibility.moreActionsLabel(for: app), systemImage: "ellipsis")
+        .labelStyle(.iconOnly)
+        .frame(width: 16, height: 16)
+        .contentShape(Rectangle())
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .focused($isMoreFocused)
+    .foregroundStyle(.secondary)
+    // Not zero: SwiftUI drops a fully transparent control from the accessibility tree.
+    .opacity(isHovering || isMoreFocused ? 1 : 0.011)
+    .help(MixerRowAccessibility.moreActionsHelp)
+  }
+
+  private func sentence(_ text: String) -> some View {
+    Text(text)
+      .font(.system(size: 11))
+      .foregroundStyle(.secondary)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
   private var muteButton: some View {
-    Button {
-      store.setMuted(!app.isMuted, for: app)
-      if !reduceMotion { animateMuteChange.toggle() }
+    let semantics = semantics(for: .mute)
+    let isSoloApp = store.soloAppID == app.logicalID
+    return Button {
+      if NSEvent.modifierFlags.contains(.option) {
+        store.toggleSolo(for: app)
+      } else {
+        store.setMuted(!app.isMuted, for: app)
+      }
     } label: {
       Image(systemName: app.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-        .contentTransition(
-          reduceMotion ? .identity : .symbolEffect(.replace.downUp)
-        )
-        .symbolEffect(.bounce, value: animateMuteChange)
-        .frame(width: 22, height: 22)
+        .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+        .font(.system(size: 13))
+        // Concrete colours: `.secondary` here would resolve against the button's tint.
+        .foregroundStyle(speakerColor)
+        .frame(width: MenuBarLayout.muteWidth, height: 22)
         .contentShape(Rectangle())
     }
     .buttonStyle(.wavesIcon)
-    .help(muteSemantics.help)
-    .accessibilityLabel(muteSemantics.label)
-    .accessibilityValue(muteSemantics.value ?? "")
-    .accessibilityHint(muteSemantics.hint)
-    .accessibilitySortPriority(muteSemantics.sortPriority)
+    .help(
+      "\(semantics.help)\nOption-click to \(isSoloApp ? "end solo" : "hear only \(app.displayName)")"
+    )
+    .accessibilityLabel(semantics.label)
+    .accessibilityValue(semantics.value ?? "")
+    .accessibilityHint(semantics.hint)
     .sensoryFeedback(.selection, trigger: app.isMuted)
-    .disabled(!muteSemantics.isEnabled)
+    .disabled(!semantics.isEnabled)
   }
 
-  private var volumeSemantics: MixerControlAccessibilitySemantics {
-    accessibilitySemantics(for: .volume)
+  /// System orange is too faint for small text on a light popover.
+  private var mutedTextColor: Color {
+    theme.colorScheme == .light ? Color(red: 0.66, green: 0.34, blue: 0) : theme.warning
   }
 
-  private var muteSemantics: MixerControlAccessibilitySemantics {
-    accessibilitySemantics(for: .mute)
+  private var speakerColor: Color {
+    if app.isMuted { return theme.warning }
+    return store.isLive(app) || contrast == .increased ? Color.primary.opacity(0.75) : Color.secondary
+  }
+
+  /// The sentence that replaces the slider when Waves cannot control the app.
+  private var blockedReason: String? {
+    let policy = MixerRouteControlPolicy(app: app)
+    if !policy.allowsAudioControl { return policy.controlHint }
+    if app.routingState == .error, app.hasNoAudioCapability { return app.notes }
+    return nil
   }
 
   private var accessibilityActions: [MixerRowAccessibilityAction] {
-    MixerRowAccessibility.actions(
+    var actions = MixerRowAccessibility.actions(
       app: app,
       isExcluded: false,
       onPin: { store.togglePinned(app) },
       onExclusionChange: { store.setExcluded($0, for: app) }
     )
+    if blockedReason == nil {
+      actions.append(
+        MixerRowAccessibilityAction(
+          name: store.soloAppID == app.logicalID ? "End solo" : "Hear only \(app.displayName)",
+          perform: { store.toggleSolo(for: app) }
+        ))
+    }
+    return actions
   }
 
-  private func accessibilitySemantics(
+  private func semantics(
     for control: MixerRowAccessibilityControl
   ) -> MixerControlAccessibilitySemantics {
     MixerRowAccessibility.semantics(
       for: control,
       app: app,
       isExcluded: false,
-      isRecovering: store.isRecovering,
-      equalizerIsEnabled: equalizerIsEnabled
+      isRecovering: store.isRecovering
     )
   }
 
-  private var equalizerIsEnabled: Bool { store.equalizerSettings(for: app).isEnabled }
+  private func percent(_ volume: Float) -> Int {
+    Int((volume * 100).rounded())
+  }
+}
 
-  private var showsLevelMeter: Bool {
-    !app.isMuted && (app.routingState == .managed || app.routingState == .live)
+/// Ticks on its own, so only this text redraws each second.
+private struct PlayedAgoText: View {
+  let since: Date
+
+  var body: some View {
+    TimelineView(.periodic(from: since, by: 1)) { context in
+      if let text = MenuBarRowStatus.playedText(secondsAgo: context.date.timeIntervalSince(since)) {
+        Text(text).foregroundStyle(.secondary)
+      }
+    }
   }
 }

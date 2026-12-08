@@ -3,123 +3,104 @@ import WavesAudioCore
 
 @testable import Waves
 
-@Test func menuBarListOrdersDeduplicatesExcludesAndCapsGlobally() {
-  let pinned = [
-    menuBarApp("pinned-a", name: "Pinned A", pinned: true),
-    menuBarApp("shared", name: "Shared", pinned: true),
-  ]
-  let live = [
-    menuBarApp("shared", name: "Shared", state: .live),
-    menuBarApp("live-a", name: "Live A", state: .live),
-    menuBarApp("excluded", name: "Excluded", state: .live),
-  ]
-  let recent = (1...8).map {
-    menuBarApp("recent-\($0)", name: "Recent \($0)", state: .recent)
-  }
+@Test func menuBarListPutsPinnedThenPlayingThenTheRestAndCapsTheRows() {
+  let apps =
+    [
+      menuBarApp("live-a", state: .live),
+      menuBarApp("pinned-a", pinned: true),
+      menuBarApp("excluded", state: .live),
+      menuBarApp("pinned-b", pinned: true),
+    ] + (1...8).map { menuBarApp("recent-\($0)", state: .recent) }
 
-  let snapshot = MenuBarLayout.makeAppList(
-    pinned: pinned,
-    live: live,
-    recent: recent,
-    isExcluded: { $0.logicalID == "excluded" }
-  )
+  let snapshot = menuBarList(apps)
 
   #expect(
-    snapshot.items.map(\.app.logicalID) == [
-      "pinned-a", "shared", "live-a", "recent-1", "recent-2", "recent-3", "recent-4",
-    ])
-  #expect(
-    snapshot.items.map(\.group) == [
-      .pinned, .pinned, .live, .recent, .recent, .recent, .recent,
+    snapshot.items.map(\.id) == [
+      "pinned-a", "pinned-b", "live-a", "recent-1", "recent-2", "recent-3", "recent-4",
     ])
   #expect(snapshot.hiddenCount == 4)
   #expect(snapshot.overflowFocus == .recent)
 }
 
 @Test func menuBarListOmitsRecentWhenDisabled() {
-  let snapshot = MenuBarLayout.makeAppList(
-    pinned: [],
-    live: [menuBarApp("live", name: "Live", state: .live)],
-    recent: [menuBarApp("recent", name: "Recent", state: .recent)],
-    includesRecent: false,
-    isExcluded: { _ in false }
+  let snapshot = menuBarList(
+    [menuBarApp("live", state: .live), menuBarApp("recent", state: .recent)],
+    includesRecent: false
   )
 
-  #expect(snapshot.items.map(\.app.logicalID) == ["live"])
+  #expect(snapshot.items.map(\.id) == ["live"])
   #expect(snapshot.hiddenCount == 0)
   #expect(snapshot.overflowFocus == nil)
 }
 
-@Test func aPlayingAppKeepsARowWhenPinsFillTheBudget() {
-  let pinned = (1...7).map {
-    menuBarApp("p\($0)", name: "Pinned \($0)", pinned: true)
+@Test func aMutedAppStaysInTheMenuBarWhenRecentsAreOffOrTheRowsAreFull() {
+  let pinned = (1...7).map { menuBarApp("p\($0)", pinned: true) }
+  let apps = pinned + [menuBarApp("quiet"), menuBarApp("muted", muted: true)]
+
+  for includesRecent in [false, true] {
+    let snapshot = menuBarList(apps, includesRecent: includesRecent)
+    #expect(snapshot.items.map(\.id) == pinned.map(\.logicalID) + ["muted"])
+    #expect(snapshot.hiddenCount == (includesRecent ? 1 : 0))
   }
-  let live = [
-    menuBarApp("live-a", name: "Live A", state: .live),
-    menuBarApp("live-b", name: "Live B", state: .live),
-  ]
+}
 
-  let snapshot = MenuBarLayout.makeAppList(
-    pinned: pinned,
-    live: live,
-    recent: [],
-    isExcluded: { _ in false }
-  )
+@Test func aPlayingAppKeepsARowWhenPinsFillTheBudget() {
+  let pinned = (1...7).map { menuBarApp("p\($0)", pinned: true) }
+  let live = [menuBarApp("live-a", state: .live), menuBarApp("live-b", state: .live)]
 
-  #expect(snapshot.items.map(\.app.logicalID) == ["p1", "p2", "p3", "p4", "p5", "p6", "live-a"])
+  let snapshot = menuBarList(pinned + live)
+
+  #expect(snapshot.items.map(\.id) == ["p1", "p2", "p3", "p4", "p5", "p6", "live-a"])
   #expect(snapshot.hiddenCount == 2)
   #expect(snapshot.overflowFocus == .running)
 }
 
 @Test func overflowFocusUsesTheHiddenGroup() {
-  let pinned = (1...8).map {
-    menuBarApp("p\($0)", name: "Pinned \($0)", pinned: true)
-  }
-
-  let snapshot = MenuBarLayout.makeAppList(
-    pinned: pinned,
-    live: [],
-    recent: [],
-    isExcluded: { _ in false }
-  )
+  let snapshot = menuBarList((1...8).map { menuBarApp("p\($0)", pinned: true) })
 
   #expect(snapshot.hiddenCount == 1)
   #expect(snapshot.overflowFocus == .pinned)
 }
 
-@Test func overflowFocusUsesRunningWhenHiddenAppsSpanGroups() {
-  let pinned = (1...7).map {
-    menuBarApp("p\($0)", name: "Pinned \($0)", pinned: true)
-  }
-  let live = [menuBarApp("live", name: "Live", state: .live)]
-  let recent = [menuBarApp("recent", name: "Recent", state: .recent)]
+@Test func aDuplicatedAppIsListedOnceAsPinned() {
+  let ordinary = menuBarApp("shared", state: .live)
+  let pinned = menuBarApp("shared", runtimeID: "new", pinned: true, state: .live)
 
-  let snapshot = MenuBarLayout.makeAppList(
-    pinned: pinned,
-    live: live,
-    recent: recent,
-    isExcluded: { _ in false }
+  let snapshot = menuBarList([ordinary, pinned])
+
+  #expect(snapshot.items.map(\.app.id) == ["new"])
+  #expect(snapshot.items.first?.group == .pinned)
+}
+
+private func menuBarList(
+  _ apps: [AudioApp],
+  includesRecent: Bool = true
+) -> MenuBarAppListSnapshot {
+  MenuBarLayout.makeAppList(
+    visibleApps: apps,
+    includesRecent: includesRecent,
+    isRecentlyLive: { $0.routingState == .live },
+    isExcluded: { $0.logicalID == "excluded" }
   )
-
-  #expect(snapshot.hiddenCount == 2)
-  #expect(snapshot.overflowFocus == .running)
 }
 
 private func menuBarApp(
   _ id: String,
-  name: String,
+  runtimeID: String? = nil,
   pinned: Bool = false,
-  state: RoutingState = .managed
+  state: RoutingState = .managed,
+  muted: Bool = false
 ) -> AudioApp {
   AudioApp(
-    id: id,
+    id: runtimeID ?? id,
     logicalID: id,
     pid: 42,
     bundleID: "test.\(id)",
-    displayName: name,
+    displayName: id,
     category: .media,
     desiredVolume: 0.5,
     appliedVolume: 0.5,
+    isMuted: muted,
     isPinned: pinned,
     routingState: state,
     compatibility: .supported

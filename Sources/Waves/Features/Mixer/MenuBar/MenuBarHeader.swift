@@ -1,57 +1,80 @@
 import SwiftUI
+import WavesAudioCore
 
+/// The output device, which doubles as the popover's title.
 struct MenuBarHeader: View {
   @Environment(AppStore.self) private var store
-  @Environment(\.wavesTheme) private var theme
-  @Environment(\.colorSchemeContrast) private var contrast
 
   var body: some View {
-    HStack(spacing: 9) {
-      WavesMark(size: 23, live: store.hasLiveAudio)
-
-      VStack(alignment: .leading, spacing: 1) {
-        Text("Waves")
-          .font(.callout.weight(.semibold))
-        Text(statusLine)
-          .font(.caption2)
-          .foregroundStyle(
-            store.hasLiveAudio
-              ? (contrast == .increased ? Color.primary : theme.accent)
-              : Color.secondary
-          )
-          .lineLimit(1)
-          .contentTransition(.numericText())
+    HStack(spacing: 8) {
+      outputPicker
+      Spacer(minLength: 0)
+      if store.isLoading || store.isRefreshing {
+        ProgressView()
+          .controlSize(.small)
+          .accessibilityLabel("Refreshing the app list")
       }
-
-      Spacer(minLength: 8)
-
-      Button {
-        store.refresh()
-      } label: {
-        Image(systemName: "arrow.clockwise")
-          .font(.callout)
-          .frame(width: 22, height: 22)
-      }
-      .buttonStyle(.wavesIcon)
-      .disabled(store.isRefreshing)
-      .accessibilityLabel(
-        store.isRefreshing ? "Refreshing app list, in progress" : "Refresh app list"
-      )
-      .help("Refresh the app list")
-      .keyboardShortcut("r", modifiers: [.command])
+    }
+    .frame(height: 28)
+    .background {
+      Button("Refresh app list") { store.refresh() }
+        .keyboardShortcut("r", modifiers: .command)
+        .disabled(store.isRefreshing)
+        .opacity(0)
+        .accessibilityHidden(true)
     }
   }
 
-  private var statusLine: String {
-    switch store.menuBarStatus {
-    case .setup, .idle:
-      "Nothing playing"
-    case .muted:
-      "Muted"
-    case .playing:
-      store.actuallyLiveApps.count == 1
-        ? "1 app playing"
-        : "\(store.actuallyLiveApps.count) apps playing"
+  private var outputPicker: some View {
+    Menu {
+      ForEach(store.availableDevices) { device in
+        Button {
+          store.selectOutputDevice(device)
+        } label: {
+          if device.id == store.currentDeviceID {
+            Label(device.name, systemImage: "checkmark")
+          } else {
+            Text(device.name)
+          }
+        }
+      }
+      if store.availableDevices.isEmpty {
+        Text("No output devices found")
+      }
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: store.session.currentDevice?.menuBarSymbolName ?? "speaker.slash")
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+        Text(store.currentDeviceName)
+          .fontWeight(.semibold)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Image(systemName: "chevron.up.chevron.down")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+      }
+      .font(.system(size: 13))
+      .contentShape(Rectangle())
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .accessibilityLabel("Output device")
+    .accessibilityValue(store.currentDeviceName)
+    .help("Switch the system output device")
+    .onAppear { store.refreshOutputDevices() }
+  }
+}
+
+extension AudioDevice {
+  var menuBarSymbolName: String {
+    switch kind {
+    case .builtInOutput: name.contains("MacBook") ? "laptopcomputer" : "hifispeaker"
+    case .bluetooth: "headphones"
+    case .display: "display"
+    case .virtual, .aggregate, .unknown: "hifispeaker"
     }
   }
 }
