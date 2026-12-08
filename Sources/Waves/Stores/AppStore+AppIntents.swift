@@ -750,7 +750,7 @@ extension AppStore {
       self.startAppIntentTransaction(
         forAppID: appID,
         overrides: AppIntentOverrides(desiredVolume: value),
-        reason: .userEdit,
+        reason: .volumeDrag,
         persistencePolicy: .none,
         feedbackPolicy: .none,
         optimistic: false

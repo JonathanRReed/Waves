@@ -66,6 +66,24 @@ import WavesAudioCore
   #expect(fixture.store.volumeUndoTarget(for: try #require(fixture.store.session.apps.first)) == nil)
 }
 
+// MARK: - Dragging
+
+@MainActor
+@Test func aDragOnAManagedAppSendsLightStepsThenOneFullChange() async throws {
+  let app = transactionTestApp(desiredVolume: 0.8)
+  let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice())
+
+  fixture.store.setDesiredVolume(0.6, for: app)
+  let deadline = ContinuousClock.now + .seconds(5)
+  while await fixture.backend.recordedIntents().isEmpty, ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  fixture.store.commitDesiredVolume(for: app)
+  await fixture.store.drainAppIntentTransactions()
+
+  #expect(await fixture.backend.recordedIntents().map(\.reason) == [.volumeDrag, .userEdit])
+}
+
 // MARK: - Played 8s ago
 
 @MainActor
