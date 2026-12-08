@@ -19,6 +19,7 @@ struct WavesApp: App {
   @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
   @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
   @Environment(\.openWindow) private var openWindow
+  @Environment(\.openSettings) private var openSettings
   @State private var store: AppStore
   @State private var updaterService = UpdaterService()
   /// Drives every animated surface's clock, and the level poll's cadence.
@@ -116,21 +117,14 @@ struct WavesApp: App {
         .keyboardShortcut("r", modifiers: .command)
       }
 
-      // Replace the empty auto-generated Help menu (search field only) with a
-      // discoverable "Waves Help" entry. The full guide lives in the Help tab of
-      // Settings (SettingsView.swift), so this opens the standard Settings window
-      // — a far more visible entry point than burying Help six tabs deep.
+      // The guide is the Help pane of Settings. A menu item runs no SwiftUI
+      // gestures, so the pane has to be requested by the button's own action.
       CommandGroup(replacing: .help) {
-        SettingsLink {
-          Text("Waves Help")
+        Button("Waves Help") {
+          store.requestSettingsPane(.help)
+          openSettings()
         }
-        // Otherwise this opens Settings on whichever pane it last showed —
-        // usually General — leaving the user to go find Help themselves, which
-        // is exactly what this menu item promised to do for them.
-        .simultaneousGesture(
-          TapGesture().onEnded {
-            store.requestSettingsPane(.help)
-          })
+        .keyboardShortcut("?", modifiers: .command)
 
         Button("Report a Problem\u{2026}") {
           store.reportProblem()
@@ -572,15 +566,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       isAudioRunning: { store.isAudioRunning },
       parse: WavesURLPolicy.parse,
       promptForSetup: { store.promptToFinishSetup() },
-      presentSetup: { self.presentSetupWindowIfAvailable() },
+      presentSetup: { store.onShowMixerRequested?() },
       perform: { store.handleURLScheme($0, invocationAlreadyAdmitted: true) }
     ).handle(rawURLString: rawURLString)
-  }
-
-  private func presentSetupWindowIfAvailable() {
-    NSApp.activate(ignoringOtherApps: true)
-    let window = NSApp.windows.first { $0.title == "Waves" }
-    window?.makeKeyAndOrderFront(nil)
   }
 
 }

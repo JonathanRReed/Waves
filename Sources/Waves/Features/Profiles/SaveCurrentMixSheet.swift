@@ -81,8 +81,12 @@ struct SaveCurrentMixSheet: View {
         }
       }
       .font(.callout)
+      // The sheet has a fixed height, so a long list of apps must not push
+      // the buttons out of it. VoiceOver still reads every name.
+      .lineLimit(3)
       .fixedSize(horizontal: false, vertical: true)
       .frame(maxWidth: .infinity, alignment: .leading)
+      .help(AppStore.listPhrase(mixAppNames))
       .padding(12)
       .wavesCard(cornerRadius: 12)
       .accessibilityElement(children: .combine)
@@ -91,9 +95,6 @@ struct SaveCurrentMixSheet: View {
 
   private var footer: some View {
     HStack {
-      Text("You can change its apps later with Edit Profile.")
-        .font(.caption)
-        .foregroundStyle(.secondary)
       Spacer()
       Button("Cancel") { dismiss() }
         .keyboardShortcut(.cancelAction)

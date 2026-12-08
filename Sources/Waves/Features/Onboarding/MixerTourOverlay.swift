@@ -75,7 +75,7 @@ struct MixerTourOverlay: View {
             .buttonStyle(.bordered)
         }
         if isTargetAvailable, moment.requiresAcceptedMixerIntent {
-          Text("Use the highlighted row to continue")
+          Text("Use the highlighted row")
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
         } else {
@@ -110,26 +110,26 @@ struct MixerTourOverlay: View {
 
   private var title: String {
     return switch moment {
-    case .chooseSound: "Start with one real app"
-    case .setLevel: "Put it where it belongs"
-    case .muteAndRestore: "Mute without hunting"
-    case .goFurther: "Make the mix yours"
+    case .chooseSound: "Find the app’s row"
+    case .setLevel: "Set its volume"
+    case .muteAndRestore: "Mute and unmute"
+    case .goFurther: "There’s more"
     }
   }
 
   private var detail: String {
     if !isTargetAvailable {
-      return "\(appName) is no longer available in the mixer. Skip this step or end the tour now. Waves will not retry or change another app for you."
+      return "\(appName) is no longer in the mixer. Skip this step or end the tour."
     }
     return switch moment {
     case .chooseSound:
-      "\(appName) is playing now. Its row is the source of truth for volume, route health, output, and sound controls. The rest of the mixer stays usable during this tour."
+      "\(appName) is playing. Its row holds its volume, mute and other controls."
     case .setLevel:
-      "Move \(appName)’s volume slider to set the level you want. Waves starts managing a compatible app when you use an audio control, and the row tells you when another router owns it."
+      "Move \(appName)’s slider."
     case .muteAndRestore:
-      "Use the speaker button to mute \(appName), then restore it from the same place. Waves never changes the original mute state just to demonstrate a tutorial."
+      "Click \(appName)’s speaker button, then click it again."
     case .goFurther:
-      "Profiles save a whole mix. Sound adds per-app output and EQ. Adaptive Mix can keep important audio clear, and every option remains available later in Settings and Help."
+      "Profiles save a whole mix. Sound holds equalizers and Adaptive Mix. An app’s More menu picks its output."
     }
   }
 
@@ -154,14 +154,14 @@ struct DeferredTourTip: View {
 
   var body: some View {
     HStack(spacing: 12) {
-      Image(systemName: "sparkles")
+      Image(systemName: "slider.horizontal.3")
         .font(.title3)
         .foregroundStyle(.tint)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 2) {
-        Text("See this mix in action")
+        Text("Mixer tour")
           .font(.headline)
-        Text("A playing app is ready for the optional 60-second tour.")
+        Text("An app is playing. Take the 60-second tour?")
           .font(.caption)
           .foregroundStyle(.secondary)
       }

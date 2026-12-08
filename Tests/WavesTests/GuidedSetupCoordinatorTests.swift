@@ -4,7 +4,7 @@ import WavesAudioCore
 
 @testable import Waves
 
-@Test @MainActor func permissionRequestRunsOnlyAfterExplicitPreflightContinue() async {
+@Test @MainActor func permissionRequestRunsOnlyAfterTheWelcomeContinue() async {
   let actions = GuidedSetupActionRecorder(
     facts: GuidedSetupFacts(
       hasAcceptedPrivacy: false,
@@ -20,14 +20,10 @@ import WavesAudioCore
 
   #expect(actions.permissionRequestCount == 0)
   await coordinator.performPrimaryAction(using: actions.actions)
-  #expect(coordinator.phase == .permissionPreflight)
-  #expect(actions.permissionRequestCount == 0)
-
-  await coordinator.performPrimaryAction(using: actions.actions)
   #expect(actions.permissionRequestCount == 1)
 }
 
-@Test @MainActor func failedPrivacyConsentSaveReturnsToActionablePreflight() async {
+@Test @MainActor func failedPrivacyConsentSaveReturnsToTheWelcomeScreen() async {
   let actions = GuidedSetupActionRecorder(
     facts: GuidedSetupFacts(
       hasAcceptedPrivacy: false,
@@ -39,13 +35,13 @@ import WavesAudioCore
     )
   )
   actions.acceptsPrivacy = false
-  let coordinator = GuidedSetupCoordinator(initialPhase: .permissionPreflight)
+  let coordinator = GuidedSetupCoordinator()
   coordinator.update(facts: actions.facts)
 
   await coordinator.performPrimaryAction(using: actions.actions)
 
   #expect(actions.permissionRequestCount == 1)
-  #expect(coordinator.phase == .permissionPreflight)
+  #expect(coordinator.phase == .welcome)
 }
 
 @Test @MainActor func readinessRecheckRetriesAudioStartupBeforeRefreshingFacts() async {
@@ -71,7 +67,38 @@ import WavesAudioCore
   #expect(coordinator.facts.isAudioRunning)
 }
 
-@Test @MainActor func readinessShowsOnlyProblemsAndLabelsNonblockingRouteWarning() {
+@Test @MainActor func startingAudioReportsNoProblemsUntilItFails() {
+  let coordinator = GuidedSetupCoordinator(initialPhase: .readiness)
+  var facts = GuidedSetupFacts.empty
+  facts.hasAcceptedPrivacy = true
+  coordinator.update(facts: facts)
+
+  #expect(coordinator.issues.isEmpty)
+
+  facts.startupFailure = "The audio service did not start."
+  coordinator.update(facts: facts)
+
+  #expect(coordinator.issues.map(\.id) == [.audioStartup])
+  #expect(coordinator.issues.first?.detail == "The audio service did not start.")
+  #expect(coordinator.issues.first?.repairAction == .recheck)
+}
+
+@Test(arguments: [
+  CaptureAuthorizationResult.notGranted,
+  .undetermined,
+  .probeFailed(nativeStatus: 560_947_818),
+])
+@MainActor func everyUnconfirmedPermissionOffersSystemSettings(result: CaptureAuthorizationResult) {
+  let coordinator = GuidedSetupCoordinator(initialPhase: .readiness)
+  var facts = GuidedSetupFacts.readyExceptForRouteRecovery
+  facts.captureAuthorization = result
+  coordinator.update(facts: facts)
+
+  #expect(coordinator.issues.map(\.id) == [.audioCapture])
+  #expect(coordinator.issues.first?.repairAction == .openCaptureSettings)
+}
+
+@Test @MainActor func aMissingOutputIsReportedWithoutARouteRepairThatWouldFail() {
   let coordinator = GuidedSetupCoordinator(initialPhase: .readiness)
   coordinator.update(
     facts: GuidedSetupFacts(
@@ -84,10 +111,8 @@ import WavesAudioCore
     )
   )
 
-  #expect(coordinator.issues.map(\.id) == [.outputDevice, .managedRoutes])
+  #expect(coordinator.issues.map(\.id) == [.outputDevice])
   #expect(coordinator.issues.first?.severity == .blocking)
-  #expect(coordinator.issues.last?.severity == .warning)
-  #expect(coordinator.issues.last?.continuationLabel == "You can continue")
 }
 
 @Test @MainActor func stableCoreReadinessAdvancesWithoutRequiringHealthyRoutes() async {
@@ -143,7 +168,7 @@ import WavesAudioCore
   await coordinator.drain()
 
   #expect(coordinator.phase == .readiness)
-  #expect(coordinator.issues.map(\.id) == [.outputDevice, .managedRoutes])
+  #expect(coordinator.issues.map(\.id) == [.outputDevice])
 }
 
 @Test @MainActor func losingARequiredOutputReturnsReadySetupToReadiness() {

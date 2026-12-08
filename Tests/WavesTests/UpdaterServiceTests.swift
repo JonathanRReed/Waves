@@ -4,7 +4,7 @@ import Testing
 @testable import Waves
 
 @MainActor
-@Test func updaterStartPolicyFollowsFeedConsentAndUnavailableChecksAreSurfaced() {
+@Test func updaterStaysStoppedWithoutAFeedAndNeverChecks() {
   let driver = FakeUpdaterDriver(canCheckForUpdates: false)
   var observedStartPolicy: Bool?
   let service = UpdaterService(hasUpdateFeed: false) { shouldStart in
@@ -16,7 +16,6 @@ import Testing
   #expect(!service.canCheckForUpdates)
   service.checkForUpdates()
   #expect(driver.checkCount == 0)
-  #expect(service.lastCheckStatus == .unavailable)
 }
 
 @MainActor
@@ -31,7 +30,6 @@ import Testing
   service.checkForUpdates()
   #expect(observedStartPolicy == true)
   #expect(driver.checkCount == 1)
-  #expect(service.lastCheckStatus == .dispatched)
 }
 
 @MainActor
@@ -52,23 +50,6 @@ import Testing
 }
 
 @MainActor
-@Test func updaterDriverFailureIsSurfacedWithoutAProductionFeed() {
-  let driver = FakeUpdaterDriver(canCheckForUpdates: true)
-  driver.checkError = FakeUpdaterError.failed
-  let service = UpdaterService(hasUpdateFeed: true) { _ in driver }
-
-  service.checkForUpdates()
-  #expect(driver.checkCount == 1)
-  #expect(service.lastCheckStatus == .failed("failed"))
-}
-
-private enum FakeUpdaterError: LocalizedError {
-  case failed
-
-  var errorDescription: String? { "failed" }
-}
-
-@MainActor
 private final class FakeUpdaterDriver: UpdaterDriving {
   var canCheckForUpdates: Bool
   var automaticallyChecksForUpdates: Bool {
@@ -78,16 +59,14 @@ private final class FakeUpdaterDriver: UpdaterDriving {
   var onAutomaticallyChecksForUpdatesChanged: ((Bool) -> Void)?
   var checkCount = 0
   var automaticWriteCount = 0
-  var checkError: Error?
 
   init(canCheckForUpdates: Bool, automaticallyChecksForUpdates: Bool = false) {
     self.canCheckForUpdates = canCheckForUpdates
     self.automaticallyChecksForUpdates = automaticallyChecksForUpdates
   }
 
-  func checkForUpdates() throws {
+  func checkForUpdates() {
     checkCount += 1
-    if let checkError { throw checkError }
   }
 
   func publishCanCheck(_ value: Bool) {

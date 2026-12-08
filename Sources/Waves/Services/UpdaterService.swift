@@ -8,7 +8,7 @@ protocol UpdaterDriving: AnyObject {
   var automaticallyChecksForUpdates: Bool { get set }
   var onCanCheckForUpdatesChanged: ((Bool) -> Void)? { get set }
   var onAutomaticallyChecksForUpdatesChanged: ((Bool) -> Void)? { get set }
-  func checkForUpdates() throws
+  func checkForUpdates()
 }
 
 @MainActor
@@ -48,7 +48,7 @@ private final class SparkleUpdaterDriver: UpdaterDriving {
     }
   }
 
-  func checkForUpdates() throws {
+  func checkForUpdates() {
     controller.checkForUpdates(nil)
   }
 }
@@ -56,18 +56,10 @@ private final class SparkleUpdaterDriver: UpdaterDriving {
 @Observable
 @MainActor
 final class UpdaterService {
-  enum CheckStatus: Equatable {
-    case idle
-    case dispatched
-    case unavailable
-    case failed(String)
-  }
-
   @ObservationIgnored private let driver: any UpdaterDriving
   @ObservationIgnored private var isSynchronizingAutomaticChecks = false
 
   private(set) var canCheckForUpdates: Bool
-  private(set) var lastCheckStatus: CheckStatus = .idle
   var automaticallyChecksForUpdates: Bool {
     didSet {
       guard !isSynchronizingAutomaticChecks,
@@ -101,9 +93,6 @@ final class UpdaterService {
 
     driver.onCanCheckForUpdatesChanged = { [weak self] value in
       self?.canCheckForUpdates = value
-      if value, self?.lastCheckStatus == .unavailable {
-        self?.lastCheckStatus = .idle
-      }
     }
     driver.onAutomaticallyChecksForUpdatesChanged = { [weak self] value in
       guard let self else { return }
@@ -114,15 +103,7 @@ final class UpdaterService {
   }
 
   func checkForUpdates() {
-    guard canCheckForUpdates else {
-      lastCheckStatus = .unavailable
-      return
-    }
-    do {
-      try driver.checkForUpdates()
-      lastCheckStatus = .dispatched
-    } catch {
-      lastCheckStatus = .failed(error.localizedDescription)
-    }
+    guard canCheckForUpdates else { return }
+    driver.checkForUpdates()
   }
 }
