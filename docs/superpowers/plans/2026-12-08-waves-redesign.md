@@ -71,3 +71,31 @@ Round 3: a cleanup pass (dead code, weak or stale tests, restating comments, `do
 ## Not in this work
 
 Version bump, release, CI changes, App Intents, metering unmanaged apps.
+
+## Quality program, added the same day
+
+The owner widened the goal: make the whole product measurably better with no regressions, and hunt anything that could give a user an unpleasant experience.
+
+### What counts as better
+
+Compare against 1.8.0 (`65d4d67`) on the same Mac, back to back, when nothing else is building. Record method, sample count and spread, not one number. Report metrics that got worse or did not move next to those that improved.
+
+| Area | Measure |
+| --- | --- |
+| Responsiveness | Seconds from an app starting sound to its row showing it. Delay from a sound to the meter moving. Delay from a drag to the audio changing. Time to take control of an app on first adjustment. Launch to first usable window. |
+| Cost | CPU with the window visible, hidden and idle, with one and several playing apps. Memory after a fixed run. Wakeups. |
+| Correctness | Confirmed bugs fixed, each with a test or a recorded reproduction. |
+| Access | Controls with a name and value in the accessibility tree. Tasks possible by keyboard alone. |
+| Weight | Source lines, test lines, app size. |
+
+### Bug rules
+
+- Reproduce first (failing test, or exact steps and observed result), then fix the root cause.
+- No speculative guards. A suspicion you cannot reproduce goes in the report, not the code.
+- A change that could regress audio handoff, muting or persisted data needs a test that would catch it.
+
+### Gates before this work is called done
+
+All tests, strict format lint, `scripts/audit-realtime-callback.sh`, the Thread Sanitizer harness, `./script/build_and_run.sh --release-check`, real windows checked on screen in light and dark, and a real-audio route test on this Mac.
+
+While several workers build at once, pass `-j 5` to `swift build` and `swift test`.
