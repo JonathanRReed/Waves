@@ -1,377 +1,95 @@
 import SwiftUI
 
+/// The menu bar still names a style; there is only the compact one.
 enum PrivacySetupSurfaceStyle: Equatable {
-  case full
   case compact
 }
 
+/// Stands in for the mixer until audio is running: finish setup, wait for the
+/// start, or retry a failed one. Used by the menu bar and Settings > Setup.
 struct PrivacySetupSurface: View {
   @Environment(AppStore.self) private var store
-  @Environment(\.colorSchemeContrast) private var contrast
   @Environment(\.wavesTheme) private var theme
-  let style: PrivacySetupSurfaceStyle
 
-  init(style: PrivacySetupSurfaceStyle = .full) {
-    self.style = style
-  }
+  init(style _: PrivacySetupSurfaceStyle = .compact) {}
 
   var body: some View {
-    Group {
-      if style == .full {
-        fullSurface
-      } else {
-        compactSurface
-      }
-    }
-  }
-
-  private var fullSurface: some View {
-    ZStack {
-      WavesBackground()
-
-      ScrollView {
-        VStack(spacing: 26) {
-          header(markSize: 68)
-
-          if showsPrivacyExplanation {
-            privacyExplanation
-          } else {
-            startupStatusCard
-          }
-
-          actionArea
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .top, spacing: 12) {
+        WavesMark(size: 36)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(title)
+            .font(.headline)
+          Text(detail)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(maxWidth: 680)
-        .padding(.horizontal, 48)
-        .padding(.vertical, 44)
-        .frame(maxWidth: .infinity)
+        Spacer(minLength: 0)
       }
-      .scrollBounceBehavior(.basedOnSize)
-    }
-    .accessibilityElement(children: .contain)
-  }
+      .accessibilityElement(children: .combine)
 
-  private var compactSurface: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      header(markSize: 42)
-
-      if showsPrivacyExplanation {
-        VStack(alignment: .leading, spacing: 9) {
-          compactFact("Selected app audio is processed locally in real time.", systemImage: "waveform")
-          compactFact("Audio is not recorded or transmitted.", systemImage: "externaldrive.badge.xmark")
-          compactFact("macOS may ask for audio-capture/Microphone permission after Continue.", systemImage: "hand.raised.fill")
-          compactFact("Waves never asks for Accessibility.", systemImage: "accessibility")
-        }
-        .padding(12)
-        .wavesCard(cornerRadius: 12)
-      } else {
-        startupStatusCard
+      if let error {
+        Label(error, systemImage: "exclamationmark.triangle.fill")
+          .font(.callout)
+          .foregroundStyle(theme.error)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityLabel("Setup error. \(error)")
       }
 
-      actionArea
+      switch store.privacySetupPresentationState {
+      case .savingConsent, .startingAudio:
+        ProgressView()
+          .controlSize(.small)
+          .accessibilityLabel("\(title), in progress")
+      case .awaitingPrivacy:
+        startButton("Continue and Start Waves")
+          .accessibilityHint("Starts Waves. macOS may ask for audio access.")
+      case .startupFailed:
+        startButton("Retry Start Waves")
+      case .hidden:
+        EmptyView()
+      }
     }
     .padding(16)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityElement(children: .contain)
   }
 
-  private func header(markSize: CGFloat) -> some View {
-    HStack(alignment: .top, spacing: style == .full ? 18 : 12) {
-      WavesMark(size: markSize, live: store.isAudioRunning)
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text(title)
-          .font(style == .full ? .largeTitle.weight(.semibold) : .title3.weight(.semibold))
-          .fixedSize(horizontal: false, vertical: true)
-
-        Text(subtitle)
-          .font(style == .full ? .body : .callout)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 0)
+  private func startButton(_ title: String) -> some View {
+    Button(title) {
+      Task { await store.acceptPrivacySetupAndStart() }
     }
-    .accessibilityElement(children: .combine)
-  }
-
-  private var privacyExplanation: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      Text("Private, local audio processing")
-        .font(.headline)
-
-      Text("Waves uses private Core Audio process taps. Selected app audio is processed locally in real time so Waves can apply your volume, mute, routing, and equalizer choices.")
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-
-      VStack(alignment: .leading, spacing: 12) {
-        privacyFact(
-          "Nothing is recorded or transmitted",
-          detail: "Waves does not save audio, send audio over a network, or add telemetry.",
-          systemImage: "lock.shield.fill"
-        )
-        privacyFact(
-          "macOS permission comes next",
-          detail: "After Continue, macOS may ask for audio-capture or Microphone permission. That permission lets Waves process selected app audio locally.",
-          systemImage: "hand.raised.fill"
-        )
-        privacyFact(
-          "No Accessibility permission",
-          detail: "Waves never asks for Accessibility, and does not need it — global keyboard shortcuts are registered with the system directly, so Waves never sees any keystroke except the combinations you assign it.",
-          systemImage: "accessibility"
-        )
-      }
-    }
-    .padding(22)
-    .wavesCard(cornerRadius: WavesDesign.cardCornerRadius)
-  }
-
-  private var startupStatusCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 10) {
-        if isProgressing {
-          ProgressView()
-            .controlSize(.small)
-            .accessibilityHidden(true)
-        } else {
-          Image(systemName: "exclamationmark.triangle.fill")
-            .foregroundStyle(WavesDesign.error)
-            .accessibilityHidden(true)
-        }
-
-        Text(statusTitle)
-          .font(.headline)
-      }
-
-      Text(statusDetail)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-    }
-    .padding(style == .full ? 20 : 12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .wavesCard(cornerRadius: style == .full ? WavesDesign.cardCornerRadius : 12)
-    .overlay(
-      RoundedRectangle(
-        cornerRadius: style == .full ? WavesDesign.cardCornerRadius : 12,
-        style: .continuous
-      )
-      .strokeBorder(
-        isProgressing
-          ? theme.accent.opacity(contrast == .increased ? 0.65 : 0.3)
-          : WavesDesign.error.opacity(contrast == .increased ? 0.75 : 0.4)
-      )
-    )
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel("\(statusTitle). \(statusDetail)")
-  }
-
-  private var actionArea: some View {
-    VStack(alignment: style == .full ? .center : .leading, spacing: 10) {
-      if let error = visibleError {
-        Label(error, systemImage: "exclamationmark.octagon.fill")
-          .font(.callout)
-          .foregroundStyle(WavesDesign.error)
-          .fixedSize(horizontal: false, vertical: true)
-          .accessibilityLabel("Setup error. \(error)")
-      }
-
-      Button {
-        Task {
-          await store.acceptPrivacySetupAndStart()
-        }
-      } label: {
-        HStack(spacing: 8) {
-          if isProgressing {
-            ProgressView()
-              .controlSize(.small)
-              .accessibilityHidden(true)
-          }
-          Text(actionTitle)
-          if !isProgressing {
-            Image(systemName: "arrow.right")
-              .accessibilityHidden(true)
-          }
-        }
-        .frame(minWidth: style == .full ? 220 : nil)
-      }
-      .wavesGlassProminentButton()
-      .controlSize(style == .full ? .large : .regular)
-      .disabled(isProgressing)
-      .accessibilityLabel(actionAccessibilityLabel)
-      .accessibilityHint(actionAccessibilityHint)
-
-      if showsPrivacyExplanation {
-        Text("Continuing saves this choice before Waves starts any audio capture or permission probe.")
-          .font(.caption)
-          .foregroundStyle(.tertiary)
-          .multilineTextAlignment(style == .full ? .center : .leading)
-          .fixedSize(horizontal: false, vertical: true)
-      } else if case .startupFailed = store.privacySetupPresentationState {
-        Text("Your local-processing choice is already saved. Retrying does not ask you to accept it again.")
-          .font(.caption)
-          .foregroundStyle(.tertiary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .frame(maxWidth: .infinity, alignment: style == .full ? .center : .leading)
-  }
-
-  private func privacyFact(_ title: String, detail: String, systemImage: String) -> some View {
-    HStack(alignment: .top, spacing: 12) {
-      Image(systemName: systemImage)
-        .font(.body.weight(.semibold))
-        .foregroundStyle(theme.accent)
-        .frame(width: 24)
-        .accessibilityHidden(true)
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title)
-          .font(.subheadline.weight(.semibold))
-        Text(detail)
-          .font(.callout)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-    }
-    .accessibilityElement(children: .combine)
-  }
-
-  private func compactFact(_ text: String, systemImage: String) -> some View {
-    Label(text, systemImage: systemImage)
-      .font(.caption)
-      .foregroundStyle(.secondary)
-      .fixedSize(horizontal: false, vertical: true)
+    .buttonStyle(.borderedProminent)
   }
 
   private var title: String {
     switch store.privacySetupPresentationState {
-    case .hidden:
-      return "Waves is ready"
+    case .hidden: "Waves is ready"
+    case .awaitingPrivacy: "Finish setting up Waves"
+    case .savingConsent, .startingAudio: "Starting Waves"
+    case .startupFailed: "Waves couldn’t start"
+    }
+  }
+
+  private var detail: String {
+    switch store.privacySetupPresentationState {
     case .awaitingPrivacy:
-      return style == .full ? "Your audio stays on this Mac" : "Finish setting up Waves"
-    case .savingConsent:
-      return "Saving your choice"
-    case .startingAudio:
-      return "Starting Waves"
-    case .startupFailed:
-      return "Waves couldn't start"
-    }
-  }
-
-  private var subtitle: String {
-    switch store.privacySetupPresentationState {
-    case .hidden:
-      return "Per-app audio controls are available."
-    case .awaitingPrivacy:
-      return style == .full
-        ? "Before Waves asks macOS for audio access, here is exactly how local processing works."
-        : "Waves uses private Core Audio process taps to process selected app audio locally."
-    case .savingConsent:
-      return "Waves is saving your choice before it starts any audio."
-    case .startingAudio:
-      return "Your choice is saved. Waves is now starting the local audio engine and checking macOS authorization."
-    case .startupFailed:
-      return "Your privacy choice is saved, but the audio engine needs another try."
-    }
-  }
-
-  private var showsPrivacyExplanation: Bool {
-    switch store.privacySetupPresentationState {
-    case .awaitingPrivacy, .savingConsent:
-      return true
-    case .hidden, .startingAudio, .startupFailed:
-      return false
-    }
-  }
-
-  private var isProgressing: Bool {
-    switch store.privacySetupPresentationState {
+      "Waves captures app audio to change its volume. Audio stays on this Mac and is never recorded or sent. macOS may ask you to allow it."
     case .savingConsent, .startingAudio:
-      return true
-    case .hidden, .awaitingPrivacy, .startupFailed:
-      return false
-    }
-  }
-
-  private var statusTitle: String {
-    switch store.privacySetupPresentationState {
-    case .savingConsent:
-      return "Saving privacy setup"
-    case .startingAudio:
-      return "Starting the audio backend"
+      "Finding your apps and restoring their levels."
     case .startupFailed:
-      return "Audio startup failed"
+      "Your setup choice is saved. Try the start again."
     case .hidden:
-      return "Waves is running"
-    case .awaitingPrivacy:
-      return "Waiting for your choice"
+      "App volume controls are available."
     }
   }
 
-  private var statusDetail: String {
+  private var error: String? {
     switch store.privacySetupPresentationState {
-    case .savingConsent:
-      return "Waves won't start audio or ask for any permission until this save succeeds."
-    case .startingAudio:
-      return "Waves is finding your running apps and restoring your saved levels."
-    case let .startupFailed(detail):
-      return detail
-    case .hidden:
-      return "The local audio engine is ready."
-    case .awaitingPrivacy:
-      return "Continue when you're ready."
-    }
-  }
-
-  private var visibleError: String? {
-    switch store.privacySetupPresentationState {
-    case .awaitingPrivacy:
-      return store.privacySetupError
-    case let .startupFailed(detail):
-      return detail
-    case .hidden, .savingConsent, .startingAudio:
-      return nil
-    }
-  }
-
-  private var actionTitle: String {
-    switch store.privacySetupPresentationState {
-    case .startupFailed:
-      return "Retry Start Waves"
-    case .savingConsent:
-      return "Saving Setup…"
-    case .startingAudio:
-      return "Starting Waves…"
-    case .hidden:
-      return "Waves is Ready"
-    case .awaitingPrivacy:
-      return "Continue and Start Waves"
-    }
-  }
-
-  private var actionAccessibilityLabel: String {
-    switch store.privacySetupPresentationState {
-    case .startupFailed:
-      return "Retry starting Waves"
-    case .savingConsent:
-      return "Saving privacy setup, in progress"
-    case .startingAudio:
-      return "Starting Waves, in progress"
-    case .hidden:
-      return "Waves is ready"
-    case .awaitingPrivacy:
-      return "Continue and start Waves"
-    }
-  }
-
-  private var actionAccessibilityHint: String {
-    switch store.privacySetupPresentationState {
-    case .startupFailed:
-      return "Retries the local audio backend without asking you to accept the privacy explanation again."
-    case .awaitingPrivacy:
-      return "Saves your local-processing choice before starting the audio backend. macOS may then ask for audio-capture or Microphone permission."
-    case .hidden, .savingConsent, .startingAudio:
-      return ""
+    case .awaitingPrivacy: store.privacySetupError
+    case .startupFailed(let detail): detail
+    case .hidden, .savingConsent, .startingAudio: nil
     }
   }
 }

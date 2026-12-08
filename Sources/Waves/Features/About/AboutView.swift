@@ -27,7 +27,6 @@ struct AboutView: View {
         updaterService.checkForUpdates()
       }
       .disabled(!updaterService.canCheckForUpdates)
-      .wavesGlassProminentButton()
 
       HStack(spacing: 14) {
         Link("Website", destination: URL(string: "https://waves.jonathanrreed.com")!)
@@ -40,7 +39,7 @@ struct AboutView: View {
 
       Text("MIT licensed. Audio is processed on this Mac and never leaves it.")
         .font(.caption2)
-        .foregroundStyle(.tertiary)
+        .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
     }
     .padding(.horizontal, 36)

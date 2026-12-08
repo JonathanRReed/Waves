@@ -28,14 +28,13 @@ import Testing
 }
 
 @MainActor
-@Test func tourRestartReplacesPriorStateWithoutRetainedWork() {
+@Test func tourRestartReplacesPriorState() {
   let coordinator = GuidedMixerTourCoordinator()
   coordinator.start(appID: "first")
   _ = coordinator.advance()
   coordinator.start(appID: "second")
 
   #expect(coordinator.state == .active(moment: .chooseSound, appID: "second"))
-  #expect(coordinator.lifecycleSnapshot.isIdle)
 }
 
 @MainActor

@@ -9,6 +9,8 @@ struct GuidedSetupFacts: Equatable, Sendable {
   var outputDeviceVisible: Bool
   var routeHealthReady: Bool
   var isAudioRunning: Bool
+  /// Why the last audio start failed. Nil while it is starting or running.
+  var startupFailure: String? = nil
 
   static let empty = GuidedSetupFacts(
     hasAcceptedPrivacy: false,
@@ -30,7 +32,6 @@ struct GuidedSetupFacts: Equatable, Sendable {
 
 enum RequiredReadinessIssueID: Equatable, Sendable {
   case audioStartup
-  case managedAudioSupport
   case audioCapture
   case outputDevice
   case managedRoutes
@@ -53,17 +54,13 @@ struct RequiredReadinessIssue: Equatable, Identifiable, Sendable {
   let title: String
   let detail: String
   let severity: RequiredReadinessSeverity
-  let repairAction: GuidedSetupRepairAction?
-
-  var continuationLabel: String? {
-    severity == .warning ? "You can continue" : nil
-  }
+  let repairAction: GuidedSetupRepairAction
 }
 
 struct GuidedSetupActions {
   let acceptPrivacyAndStart: @MainActor () async -> Void
   let currentFacts: @MainActor () -> GuidedSetupFacts
-  let refreshDiagnostics: @MainActor () -> Void
+  let refreshDiagnostics: @MainActor () async -> Void
 }
 
 @Observable
@@ -115,14 +112,16 @@ final class GuidedSetupCoordinator {
   func performPrimaryAction(using actions: GuidedSetupActions) async {
     switch phase {
     case .welcome:
-      phase = facts.hasAcceptedPrivacy ? .readiness : .permissionPreflight
-      reconcileStableReadiness()
-    case .permissionPreflight:
+      guard !facts.hasAcceptedPrivacy else {
+        phase = .readiness
+        reconcileStableReadiness()
+        return
+      }
       phase = .waitingForMacOS
       await actions.acceptPrivacyAndStart()
       update(facts: actions.currentFacts())
       if !facts.hasAcceptedPrivacy {
-        phase = .permissionPreflight
+        phase = .welcome
       }
     case .waitingForMacOS:
       update(facts: actions.currentFacts())
@@ -139,7 +138,7 @@ final class GuidedSetupCoordinator {
   ) async {
     guard action == .recheck else { return }
     await actions.acceptPrivacyAndStart()
-    actions.refreshDiagnostics()
+    await actions.refreshDiagnostics()
     update(facts: actions.currentFacts())
   }
 
@@ -205,42 +204,31 @@ final class GuidedSetupCoordinator {
   }
 
   private static func readinessIssues(for facts: GuidedSetupFacts) -> [RequiredReadinessIssue] {
-    var result: [RequiredReadinessIssue] = []
-
-    if !facts.isAudioRunning {
-      result.append(
+    // Until audio runs, every other fact is still unread. Reporting them would
+    // show a list of problems that do not exist while Waves is starting.
+    guard facts.isAudioRunning else {
+      guard let failure = facts.startupFailure else { return [] }
+      return [
         RequiredReadinessIssue(
           id: .audioStartup,
-          title: "Waves is still starting",
-          detail: "Wait for the managed-audio service to finish starting, then check again.",
+          title: "Waves couldn’t start audio",
+          detail: failure,
           severity: .blocking,
           repairAction: .recheck
         )
-      )
+      ]
     }
 
-    if !facts.audioComponentInstalled {
-      result.append(
-        RequiredReadinessIssue(
-          id: .managedAudioSupport,
-          title: "Managed audio support is not ready",
-          detail: "Waves has not confirmed the Core Audio process-tap path on this Mac.",
-          severity: .blocking,
-          repairAction: .recheck
-        )
-      )
-    }
+    var result: [RequiredReadinessIssue] = []
 
     if facts.captureAuthorization != .authorized {
-      let action: GuidedSetupRepairAction? =
-        facts.captureAuthorization == .notGranted ? .openCaptureSettings : .recheck
       result.append(
         RequiredReadinessIssue(
           id: .audioCapture,
-          title: "Audio Capture access needs attention",
-          detail: captureDetail(for: facts.captureAuthorization),
+          title: "Allow Waves to capture app audio",
+          detail: SystemSettingsDestination.audioCaptureInstructions,
           severity: .blocking,
-          repairAction: action
+          repairAction: .openCaptureSettings
         )
       )
     }
@@ -250,19 +238,21 @@ final class GuidedSetupCoordinator {
         RequiredReadinessIssue(
           id: .outputDevice,
           title: "Choose an audio output",
-          detail: "Connect or select speakers or headphones in System Settings, then return to Waves.",
+          detail: "Connect or select speakers or headphones in Sound settings.",
           severity: .blocking,
           repairAction: .openSoundSettings
         )
       )
     }
 
-    if !facts.routeHealthReady {
+    // Routes cannot be healthy while permission or an output is missing, so
+    // they are only a problem of their own once both are there.
+    if result.isEmpty, !facts.routeHealthReady {
       result.append(
         RequiredReadinessIssue(
           id: .managedRoutes,
-          title: "Managed routes need repair",
-          detail: "Waves can open the mixer now, or rebuild managed routes before you continue.",
+          title: "Some app audio needs repair",
+          detail: "You can start now, or rebuild the routes first.",
           severity: .warning,
           repairAction: .recoverRoutes
         )
@@ -270,22 +260,5 @@ final class GuidedSetupCoordinator {
     }
 
     return result
-  }
-
-  private static func captureDetail(
-    for authorization: CaptureAuthorizationResult?
-  ) -> String {
-    switch authorization {
-    case .authorized:
-      "Audio Capture access is ready."
-    case .notGranted:
-      "Enable Waves under Privacy & Security, then return here."
-    case .undetermined, nil:
-      "macOS has not returned an Audio Capture decision yet."
-    case .probeFailed(let status):
-      "The Audio Capture check failed with status \(status). Check again before changing settings."
-    case .unsupported:
-      "This macOS version does not provide the Audio Capture authorization Waves requires."
-    }
   }
 }

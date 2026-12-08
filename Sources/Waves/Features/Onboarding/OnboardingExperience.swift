@@ -8,7 +8,6 @@ enum OnboardingExperience {
 
 enum GuidedSetupPhase: Equatable, Sendable {
   case welcome
-  case permissionPreflight
   case waitingForMacOS
   case readiness
   case ready
@@ -26,15 +25,6 @@ enum InstallLocationClassification: Equatable, Sendable {
       true
     case .applications, .ordinaryWritable:
       false
-    }
-  }
-
-  var finderActionTitle: String {
-    switch self {
-    case .mountedDiskImage:
-      "Open This Disk Image in Finder"
-    case .readOnlyExternal, .applications, .ordinaryWritable:
-      "Show Waves in Finder"
     }
   }
 }

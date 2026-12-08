@@ -1,8 +1,7 @@
+import AppKit
 import SwiftUI
 
 struct InstallLocationAdvisoryView: View {
-  @Environment(\.wavesTheme) private var theme
-
   let classification: InstallLocationClassification
   let openInFinder: () -> Void
   let continueForNow: () -> Void
@@ -11,13 +10,14 @@ struct InstallLocationAdvisoryView: View {
     ZStack {
       WavesBackground()
 
-      VStack(spacing: 24) {
-        WavesMark(size: 68, live: false)
+      VStack(spacing: 20) {
+        WavesMark(size: 68)
 
         VStack(spacing: 8) {
-          Text("Install Waves for the best experience")
+          Text("Move Waves to Applications")
             .font(.title2.weight(.semibold))
             .multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
           Text(detail)
             .foregroundStyle(.secondary)
             .multilineTextAlignment(.center)
@@ -25,31 +25,28 @@ struct InstallLocationAdvisoryView: View {
         }
 
         VStack(spacing: 10) {
-          Button(classification.finderActionTitle, action: openInFinder)
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-          Button("Continue for Now", action: continueForNow)
-            .buttonStyle(.bordered)
+          // The copy that is running cannot be the one that gets installed, so
+          // leaving it open only invites setting up the wrong copy.
+          Button("Quit and Show in Finder") {
+            openInFinder()
+            NSApp.terminate(nil)
+          }
+          .buttonStyle(.borderedProminent)
+          .keyboardShortcut(.defaultAction)
+          Button("Continue Anyway", action: continueForNow)
+            .buttonStyle(.link)
         }
-
-        Text("Waves never moves or copies itself without your action.")
-          .font(.caption)
-          .foregroundStyle(.tertiary)
       }
-      .frame(maxWidth: 480)
+      .frame(maxWidth: 460)
       .padding(40)
     }
     .accessibilityElement(children: .contain)
   }
 
   private var detail: String {
-    switch classification {
-    case .mountedDiskImage:
-      "Waves is running from its disk image. Drag it to Applications so updates, login launch, and macOS permissions stay attached to one installed copy."
-    case .readOnlyExternal:
-      "Waves is running from a read-only location. Move it to Applications before completing setup so macOS can keep one stable app identity."
-    case .applications, .ordinaryWritable:
-      "Move Waves to Applications before completing setup so macOS can keep one stable app identity."
-    }
+    let place =
+      classification == .mountedDiskImage ? "its disk image" : "a read-only location"
+    return
+      "Waves is running from \(place). Quit, drag Waves into Applications, then open it from there. Updates and Launch at login need the installed copy."
   }
 }

@@ -143,6 +143,7 @@ struct ProfileEditorSheet: View {
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
       .toggleStyle(.switch)
 
@@ -225,11 +226,6 @@ struct ProfileEditorSheet: View {
 
   private var footer: some View {
     HStack {
-      if context.profile != nil {
-        Text("Saved profiles live in the sidebar and the menu bar.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
       Spacer()
       Button("Cancel") { dismiss() }
         .keyboardShortcut(.cancelAction)

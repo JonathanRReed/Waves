@@ -7,76 +7,18 @@ struct SetupRepairView: View {
 
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        header
+      VStack(alignment: .leading, spacing: 16) {
+        Text("Setup & Repair")
+          .font(.title2.weight(.semibold))
+          .accessibilityAddTraits(.isHeader)
 
-        VStack(spacing: 12) {
-          ReadinessChecklistRow(
-            title: "Managed audio support",
-            detail: audioSupportDetail,
-            status: audioSupportState,
-            actionTitle: audioSupportState == .ready ? "Re-check" : nil,
-            action: { store.refresh(announce: false) }
-          )
-          ReadinessChecklistRow(
-            title: "Audio capture permission",
-            detail: captureDetail,
-            status: captureState,
-            actionTitle: captureActionTitle,
-            action: repairCapturePermission
-          )
-          ReadinessChecklistRow(
-            title: "Output device",
-            detail: outputDetail,
-            status: store.onboarding.outputDeviceVisible ? .ready : .attention,
-            actionTitle: store.onboarding.outputDeviceVisible ? nil : "Open Sound Settings",
-            action: { SystemSettingsService().open(.soundOutput) }
-          )
-          ReadinessChecklistRow(
-            title: "Managed routes",
-            detail: routeDetail,
-            status: store.onboarding.routeHealthReady ? .ready : .attention,
-            actionTitle: store.onboarding.routeHealthReady ? "Re-test" : "Recover Routes",
-            action: { store.recoverRoutes() }
-          )
-
-          if store.onboarding.launchAtLoginRequiresApproval {
-            ReadinessChecklistRow(
-              title: "Launch at login",
-              detail: "macOS is waiting for your approval in General > Login Items.",
-              status: .attention,
-              actionTitle: "Open Login Items",
-              action: { store.openLoginItemsSettings() }
-            )
-          }
+        // Until audio runs there is nothing to check, and every repair button
+        // would only answer in the main window. Offer the start itself here.
+        if store.privacySetupPresentationState == .hidden {
+          checks
+        } else {
+          PrivacySetupSurface()
         }
-
-        HStack(spacing: 10) {
-          Button {
-            store.refresh(announce: false)
-          } label: {
-            Label("Refresh All Checks", systemImage: "arrow.clockwise")
-          }
-          .wavesGlassProminentButton()
-          .disabled(!store.isAudioRunning || store.isRefreshing)
-
-          Button("Redo Guided Setup…") {
-            store.runRequiredSetupReplay()
-          }
-          .buttonStyle(.bordered)
-
-          Button("Take the Mixer Tour") {
-            store.startGuidedMixerTour()
-          }
-          .buttonStyle(.bordered)
-        }
-
-        Text(
-          "Redo Guided Setup keeps your privacy choice, app levels, profiles, equalizers, theme, and other preferences. Protected macOS permissions still require your confirmation in System Settings."
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
       }
       .frame(maxWidth: 720, alignment: .leading)
       .padding(24)
@@ -88,97 +30,90 @@ struct SetupRepairView: View {
     }
   }
 
-  private var header: some View {
-    HStack(alignment: .top, spacing: 14) {
-      WavesMark(size: 48, live: store.onboarding.routeHealthReady)
-      VStack(alignment: .leading, spacing: 5) {
-        Text("Setup & Repair")
-          .font(.title2.weight(.semibold))
-        Text(
-          "Waves checks the exact macOS service behind each feature and takes you to the matching fix."
+  @ViewBuilder
+  private var checks: some View {
+    VStack(spacing: 0) {
+      Divider()
+      ReadinessChecklistRow(
+        title: "Audio capture",
+        detail: captureAllowed
+          ? "Allowed. If app volumes do nothing, check Screen & System Audio Recording."
+          : SystemSettingsDestination.audioCaptureInstructions,
+        status: captureAllowed ? .ready : .attention,
+        actionTitle: "Open System Settings",
+        action: { SystemSettingsService().open(.audioCapture) }
+      )
+      Divider()
+      ReadinessChecklistRow(
+        title: "Output device",
+        detail: store.onboarding.outputDeviceVisible
+          ? store.currentDeviceName
+          : "Connect or select speakers or headphones.",
+        status: store.onboarding.outputDeviceVisible ? .ready : .attention,
+        actionTitle: "Open Sound Settings",
+        action: { SystemSettingsService().open(.soundOutput) }
+      )
+
+      // Routes cannot be healthy without the two above, so a rebuild button
+      // would only fail until they are fixed.
+      if captureAllowed, store.onboarding.outputDeviceVisible {
+        Divider()
+        ReadinessChecklistRow(
+          title: "App audio routes",
+          detail: store.onboarding.routeHealthReady
+            ? "Working."
+            : "Rebuild the routes. Your saved mix stays as it is.",
+          status: store.onboarding.routeHealthReady ? .ready : .attention,
+          actionTitle: store.onboarding.routeHealthReady ? nil : "Recover Routes",
+          isBusy: store.isRecovering,
+          action: { store.recoverRoutes() }
         )
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
       }
-      Spacer(minLength: 0)
+
+      if store.onboarding.launchAtLoginRequiresApproval {
+        Divider()
+        ReadinessChecklistRow(
+          title: "Launch at login",
+          detail: "Approve Waves in System Settings, under General, then Login Items.",
+          status: .attention,
+          actionTitle: "Open Login Items",
+          action: { store.openLoginItemsSettings() }
+        )
+      }
+      Divider()
+    }
+
+    HStack(spacing: 10) {
+      Button("Check Again") {
+        store.refresh(announce: false)
+      }
+      .disabled(store.isRefreshing)
+
+      if store.isRefreshing {
+        ProgressView()
+          .controlSize(.small)
+          .accessibilityLabel("Checking")
+      }
+
+      Spacer()
+
+      Button("Take the Mixer Tour") {
+        store.startGuidedMixerTour()
+      }
+
+      Button("Redo Guided Setup…") {
+        store.runRequiredSetupReplay()
+      }
+      .help("Shows the setup screens again. Your mix and settings stay as they are.")
     }
   }
 
-  private var isUnsupportedOS: Bool {
-    if #available(macOS 14.2, *) { return false }
-    return true
-  }
-
-  private var audioSupportState: ReadinessStatus {
-    if isUnsupportedOS { return .unavailable }
-    return store.onboarding.audioComponentInstalled ? .ready : .attention
-  }
-
-  private var audioSupportDetail: String {
-    if isUnsupportedOS {
-      return "Waves managed audio requires macOS 14.2 or newer. Update macOS to continue."
-    }
-    return store.onboarding.audioComponentInstalled
-      ? "This Mac supports the Core Audio process-tap path used by Waves."
-      : "Managed audio support has not been confirmed. Refresh after Waves finishes starting."
-  }
-
-  private var captureState: ReadinessStatus {
-    switch store.onboarding.captureAuthorization {
-    case .authorized: .ready
-    case .unsupported: .unavailable
-    case .notGranted, .undetermined, .probeFailed, nil: .attention
-    }
-  }
-
-  private var captureDetail: String {
-    switch store.onboarding.captureAuthorization {
-    case .authorized:
-      "macOS allows Waves to process selected app audio locally."
-    case .notGranted:
-      "Enable Waves under Privacy & Security, then return here. Waves will re-check automatically."
-    case .undetermined, nil:
-      "macOS has not returned a decisive audio-capture status. Re-check the permission."
-    case .probeFailed(let status):
-      "The authorization probe failed with status \(status). Re-check before changing privacy settings."
-    case .unsupported:
-      "This macOS version does not expose the audio-capture authorization Waves requires."
-    }
-  }
-
-  private var captureActionTitle: String? {
-    switch store.onboarding.captureAuthorization {
-    case .authorized, .unsupported:
-      nil
-    case .notGranted:
-      "Open Privacy Settings"
-    case .undetermined, .probeFailed, nil:
-      "Re-check Permission"
-    }
-  }
-
-  private func repairCapturePermission() {
-    if store.onboarding.captureAuthorization == .notGranted {
-      SystemSettingsService().open(.audioCapture)
-    } else {
-      store.refreshDiagnostics()
-    }
-  }
-
-  private var outputDetail: String {
-    store.onboarding.outputDeviceVisible
-      ? "Current output: \(store.currentDeviceName)."
-      : "Choose connected speakers or headphones under System Settings > Sound, then return to Waves."
-  }
-
-  private var routeDetail: String {
-    store.onboarding.routeHealthReady
-      ? "Managed routes are healthy and follow the current output device."
-      : "Waves can rebuild the process taps and output routes without changing your saved mix."
+  private var captureAllowed: Bool {
+    store.onboarding.captureAuthorization == .authorized
   }
 
   private func refreshIfPossible() {
-    guard store.preferences.hasCompletedPrivacySetup, store.isAudioRunning else { return }
+    guard store.isAudioRunning else { return }
     store.refresh(announce: false)
   }
 }

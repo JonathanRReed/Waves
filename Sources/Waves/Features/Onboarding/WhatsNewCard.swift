@@ -9,7 +9,7 @@ struct WhatsNewCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .top, spacing: 12) {
-        WavesMark(size: 38, live: true)
+        WavesMark(size: 38)
         VStack(alignment: .leading, spacing: 3) {
           Text("What’s New in Waves")
             .font(.title3.weight(.semibold))
@@ -24,6 +24,7 @@ struct WhatsNewCard: View {
           Image(systemName: "xmark")
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
         .accessibilityLabel("Dismiss What’s New")
       }
 

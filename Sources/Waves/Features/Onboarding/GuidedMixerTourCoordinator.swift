@@ -37,12 +37,6 @@ enum GuidedMixerTourEvent: Equatable, Sendable {
   case acceptedIntent(appID: String, desiredVolume: Float, isMuted: Bool)
 }
 
-struct GuidedMixerTourLifecycleSnapshot: Equatable, Sendable {
-  let trackedTaskCount: Int
-
-  var isIdle: Bool { trackedTaskCount == 0 }
-}
-
 @Observable
 @MainActor
 final class GuidedMixerTourCoordinator {
@@ -51,10 +45,6 @@ final class GuidedMixerTourCoordinator {
   private var originalVolume: Float?
   private var originalMuted: Bool?
   private var observedMuteChange = false
-
-  var lifecycleSnapshot: GuidedMixerTourLifecycleSnapshot {
-    GuidedMixerTourLifecycleSnapshot(trackedTaskCount: 0)
-  }
 
   func start(
     appID: String,
