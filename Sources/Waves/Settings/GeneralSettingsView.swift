@@ -2,99 +2,83 @@ import SwiftUI
 
 struct GeneralSettingsView: View {
   @Environment(AppStore.self) private var store
-  @Environment(UpdaterService.self) private var updaterService
   @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
 
   var body: some View {
     SettingsForm {
-      Section("Appearance") {
-        Picker("Appearance", selection: PreferenceBinding.durable(store: store, \.appearance)) {
-          ForEach(WavesAppearance.allCases) { appearance in
-            Text(appearance.displayName).tag(appearance)
+      SettingsSection(title: "Appearance") {
+        SettingsRow(title: "Theme") {
+          Picker("Theme", selection: PreferenceBinding.durable(store: store, \.appearance)) {
+            ForEach(WavesAppearance.allCases) { appearance in
+              Text(appearance.displayName).tag(appearance)
+            }
           }
+          .labelsHidden()
+          .fixedSize()
         }
-
-        Picker("Palette", selection: PreferenceBinding.durable(store: store, \.palette)) {
-          ForEach(WavesPalette.allCases) { palette in
-            Text(palette.displayName).tag(palette)
+        SettingsRow(title: "Palette") {
+          Picker("Palette", selection: PreferenceBinding.durable(store: store, \.palette)) {
+            ForEach(WavesPalette.allCases) { palette in
+              Text(palette.displayName).tag(palette)
+            }
           }
+          .labelsHidden()
+          .fixedSize()
         }
-        .help("The color family Waves uses. Both palettes work in light and dark appearance.")
       }
 
-      Section("Menu Bar & Login") {
-        Toggle(isOn: $showMenuBarExtra) {
-          Text("Show Waves in the menu bar")
-          Text("Waves keeps running either way. Reopen this window from the Dock.")
-        }
-        Toggle(
+      SettingsSection(title: "Menu bar and login") {
+        SettingsToggle(
+          title: "Show Waves in the menu bar",
+          note: "When this is off, open Waves from the Dock.",
+          isOn: $showMenuBarExtra
+        )
+        SettingsToggle(
+          title: "Launch at login",
           isOn: Binding(
             get: { store.launchAtLoginEnabled },
             set: { store.launchAtLoginEnabled = $0 }
           )
-        ) {
-          Text("Launch at login")
-          Text("Start Waves automatically when you log in.")
-        }
+        )
         if store.launchAtLoginRequiresApproval {
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
+          HStack(spacing: 8) {
             Label(
-              "Needs your approval in System Settings > General > Login Items.",
+              "Approve Waves in System Settings, under General, then Login Items.",
               systemImage: "exclamationmark.triangle.fill"
             )
-            .font(.caption)
+            .font(.callout)
             .foregroundStyle(WavesDesign.warning)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button("Open Login Items") {
               store.openLoginItemsSettings()
             }
-            .font(.caption)
           }
+          .settingsRow()
         }
       }
 
-      SettingsUpdatesSection()
+      UpdatesSection()
     }
   }
-
 }
 
-/// The Updates section, shared verbatim between Settings > General and the
-/// About window so version and update state read the same everywhere.
-struct SettingsUpdatesSection: View {
+private struct UpdatesSection: View {
   @Environment(UpdaterService.self) private var updaterService
 
   var body: some View {
-    Section {
-      LabeledContent("Version") {
-        HStack(spacing: 10) {
-          Text(AppVersion.display)
-            .foregroundStyle(.secondary)
-          Button("Check for Updates…") {
-            updaterService.checkForUpdates()
-          }
-          .disabled(!updaterService.canCheckForUpdates)
+    SettingsSection(title: "Updates", note: "Waves goes online only for updates.") {
+      SettingsRow(title: "Version \(AppVersion.display)") {
+        Button("Check for Updates…") {
+          updaterService.checkForUpdates()
         }
+        .disabled(!updaterService.canCheckForUpdates)
       }
-
-      Toggle(
+      SettingsToggle(
+        title: "Check for updates automatically",
         isOn: Binding(
           get: { updaterService.automaticallyChecksForUpdates },
           set: { updaterService.automaticallyChecksForUpdates = $0 }
         )
-      ) {
-        Text("Check for updates automatically")
-        Text("Sparkle asks once before the first automatic check.")
-      }
-
-      LabeledContent("Release notes") {
-        Link("waves.jonathanrreed.com", destination: URL(string: "https://waves.jonathanrreed.com")!)
-          .font(.callout)
-      }
-    } header: {
-      Text("Updates")
-    } footer: {
-      SettingsFooter(
-        "A check downloads the signed update feed from waves.jonathanrreed.com and nothing else. Waves makes no network requests until you check or turn on automatic checks."
       )
     }
   }

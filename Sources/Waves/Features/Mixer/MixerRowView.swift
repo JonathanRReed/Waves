@@ -876,6 +876,7 @@ struct RoutingStateDot: View {
 
 struct AppIconView: View {
   let app: AudioApp
+  var size: CGFloat = 28
 
   var body: some View {
     Group {
@@ -883,13 +884,13 @@ struct AppIconView: View {
         Image(nsImage: icon)
           .resizable()
           .scaledToFit()
-          .frame(width: 28, height: 28)
+          .frame(width: size, height: size)
           .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
       } else {
         Image(systemName: app.iconName ?? "app")
           .font(.callout)
           .foregroundStyle(.secondary)
-          .frame(width: 28, height: 28)
+          .frame(width: size, height: size)
           .background(.tertiary.opacity(0.28), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
       }
     }

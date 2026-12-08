@@ -23,20 +23,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
   }
 
-  /// One-line answer to "what's in here", shown under the title in the
-  /// sidebar so nobody has to click through panes to find a setting.
-  var subtitle: String {
-    switch self {
-    case .general: "Appearance, menu bar, updates"
-    case .mixer: "App list, Wave Link, volume memory"
-    case .profiles: "Saved mixes and startup"
-    case .control: "Keys and automation"
-    case .setup: "Permissions and repair"
-    case .diagnostics: "Checks and problem reports"
-    case .help: "Guide"
-    }
-  }
-
   var symbol: String {
     switch self {
     case .general: "gearshape"
@@ -48,26 +34,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     case .help: "questionmark.circle"
     }
   }
-
-  var accessibilityLabel: String {
-    "\(title) settings, \(subtitle)"
-  }
 }
 
-/// A modern System Settings-style preferences window: a fixed leading sidebar
-/// of section names (own color control, never the native icon-tab chrome) with
-/// the active pane's content to the right.
-///
-/// This replaces a prior `TabView { ... }.tabItem { ... }` implementation. That
-/// native icon-style TabView's selected-tab indicator pill always renders in
-/// the *system* accent color (NSColor.controlAccentColor) and ignores SwiftUI's
-/// `.tint()` modifier entirely — a confirmed AppKit-level limitation on this
-/// platform, not something fixable with more TabView styling. On a Mac whose
-/// system accent isn't blue/cyan (e.g. Red), that made the very first thing
-/// shown in this window render in a jarringly wrong color. Building the nav row
-/// ourselves means the selected-state color is always `WavesDesign.accent`,
-/// full stop — never delegated to a native control that can fall back to the
-/// system preference.
+/// A sidebar and the selected pane. A `TabView` with icon tabs draws its
+/// selection in the system accent and ignores `.tint`, so the navigation is a
+/// list of our own.
 struct SettingsView: View {
   @Environment(AppStore.self) private var store
   @Environment(\.wavesTheme) private var theme
@@ -85,16 +56,13 @@ struct SettingsView: View {
     @Bindable var workspace = workspace
     HStack(spacing: 0) {
       SettingsSidebar(selection: $workspace.selection)
-        .frame(width: 200)
+        .frame(width: 220)
 
       Divider()
 
       paneContent
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
-    // One cyan accent everywhere — toggles, pickers, sidebar selection, primary
-    // buttons — so the Settings chrome matches the app instead of rendering in
-    // the user's (often clashing) system accent.
     .tint(theme.accent)
     .background(WavesBackground())
     // Covers the case where this window had to be created by the request (it
@@ -130,33 +98,31 @@ struct SettingsView: View {
     case .profiles: ProfileSettingsView()
     case .control: ControlSettingsView(draft: workspace.controlDraft)
     case .setup: SetupRepairView()
-    case .diagnostics: DiagnosticsSettingsView(onOpenSetup: { workspace.selection = .setup })
+    case .diagnostics: DiagnosticsSettingsView()
     case .help: HelpView()
     }
   }
 }
 
-/// The leading sidebar of section names. A native `List(selection:)` — exactly
-/// the mechanism MainWindowView's own sidebar uses — so arrow-key navigation,
-/// VoiceOver row/selection semantics, and standard focus traversal all come
-/// for free from the system, while the row's own icon/label colors stay
-/// concrete `Color` values (never a hierarchical style erased through
-/// `AnyShapeStyle`, see the note in DesignSystem.swift) so the selected state
-/// is always `WavesDesign.accent`, never the system accent color.
+/// A native `List(selection:)`, so arrow keys, VoiceOver and focus work as they
+/// do anywhere else.
 struct SettingsSidebar: View {
+  @Environment(\.wavesTheme) private var theme
   @Binding var selection: SettingsPane
 
   var body: some View {
     List(selection: $selection) {
       ForEach(SettingsPane.allCases) { pane in
-        SettingsSidebarRow(pane: pane, isSelected: selection == pane)
-          .tag(pane)
+        Label {
+          Text(pane.title)
+        } icon: {
+          Image(systemName: pane.symbol)
+            .foregroundStyle(theme.accent)
+        }
+        .tag(pane)
       }
     }
     .listStyle(.sidebar)
-    // Let the WavesBackground() gradient behind the whole window show through,
-    // same as SettingsForm's grouped Form elsewhere in this file, instead of
-    // List's own opaque system list background.
     .scrollContentBackground(.hidden)
     .focusable()
     .onKeyPress(.downArrow) { moveSelection(by: 1) }
@@ -172,48 +138,80 @@ struct SettingsSidebar: View {
   }
 }
 
-private struct SettingsSidebarRow: View {
-  @Environment(\.wavesTheme) private var theme
-  let pane: SettingsPane
-  let isSelected: Bool
-
-  var body: some View {
-    Label {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(pane.title)
-          .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-        Text(pane.subtitle)
-          .font(.caption2)
-          .foregroundStyle(.tertiary)
-          .lineLimit(1)
-      }
-    } icon: {
-      Image(systemName: pane.symbol)
-        .foregroundStyle(theme.accentOrSecondary(isSelected))
-    }
-    .accessibilityLabel(pane.accessibilityLabel)
-  }
-}
-
-/// Shared chrome for every settings pane: a grouped form whose section cards sit
-/// on the Waves backdrop (hidden scroll background), so all tabs read as one
-/// coherent, native settings surface instead of different layouts.
+/// The scrolling column every pane shares.
 struct SettingsForm<Content: View>: View {
   @ViewBuilder var content: Content
 
   var body: some View {
-    Form { content }
-      .formStyle(.grouped)
-      .scrollContentBackground(.hidden)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 28) { content }
+        .frame(maxWidth: 640, alignment: .leading)
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
   }
 }
 
-/// The note under a settings section. A grouped form on macOS sets a footer
-/// against the trailing edge, so a paragraph ends up ragged on the left and
-/// reads as a stray block. This keeps it on the leading edge, inset to line up
-/// with the section title and the rows of the card it explains, in the same
-/// quiet style as the notes under a row's title.
-struct SettingsFooter: View {
+/// A titled run of rows with a hairline above each and below the last. Every
+/// child must be a `SettingsRow` or carry `settingsRow()`.
+struct SettingsSection<Content: View>: View {
+  let title: String
+  var note: String? = nil
+  @ViewBuilder var content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(title)
+        .font(.headline)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.bottom, 8)
+      content
+      Divider()
+      if let note {
+        SettingsNote(note)
+          .padding(.top, 8)
+      }
+    }
+  }
+}
+
+/// A label on the leading edge, its control on the trailing edge.
+struct SettingsRow<Control: View>: View {
+  let title: String
+  var note: String? = nil
+  @ViewBuilder var control: Control
+
+  var body: some View {
+    HStack(spacing: 16) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+        if let note { SettingsNote(note) }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      control
+    }
+    .settingsRow()
+  }
+}
+
+/// A `SettingsRow` with a switch.
+struct SettingsToggle: View {
+  let title: String
+  var note: String? = nil
+  @Binding var isOn: Bool
+
+  var body: some View {
+    SettingsRow(title: title, note: note) {
+      Toggle(title, isOn: $isOn)
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .controlSize(.small)
+        .accessibilityHint(note ?? "")
+    }
+  }
+}
+
+struct SettingsNote: View {
   private let text: String
 
   init(_ text: String) {
@@ -224,9 +222,18 @@ struct SettingsFooter: View {
     Text(text)
       .font(.callout)
       .foregroundStyle(.secondary)
-      .multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .padding(.horizontal, 10)
+  }
+}
+
+extension View {
+  /// The hairline and spacing of one row in a `SettingsSection`.
+  func settingsRow() -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Divider()
+      self
+        .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
+        .padding(.vertical, 9)
+    }
   }
 }

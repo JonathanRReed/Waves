@@ -7,55 +7,46 @@ struct ControlSettingsView: View {
   let draft: ControlSettingsDraft
 
   var body: some View {
+    let shortcutsOn = store.preferences.enableKeyboardShortcuts
     SettingsForm {
-      Section {
-        Toggle(
+      SettingsSection(
+        title: "Global shortcuts",
+        note: shortcutsOn
+          ? "Click a shortcut to change it. Press Delete while recording to remove it." : nil
+      ) {
+        SettingsToggle(
+          title: "Keyboard shortcuts",
+          note: "Work from any app, without opening Waves.",
           isOn: Binding(
-            get: { store.preferences.enableKeyboardShortcuts },
+            get: { shortcutsOn },
             set: { store.setKeyboardShortcutsEnabled($0) }
           )
-        ) {
-          Text("Enable keyboard shortcuts")
-          Text("Control the app in front from anywhere, no need to open Waves first.")
-        }
+        )
         .disabled(!store.isAudioRunning)
-        if store.preferences.enableKeyboardShortcuts {
-          ForEach(Self.frontmostActions, id: \.action) { entry in
+        if shortcutsOn {
+          ForEach(Self.globalActions, id: \.action) { entry in
             shortcutRow(entry.title, action: entry.action)
           }
         }
-      } header: {
-        Text("Global Shortcuts")
-      } footer: {
-        SettingsFooter(
-          "The first three act on whichever app is in front. Click a shortcut to change it, or press Delete while recording to remove it. Waves registers only these combinations and never watches your other keystrokes."
-        )
       }
 
-      Section {
-        if store.preferences.enableKeyboardShortcuts {
-          if appShortcutRows.isEmpty {
-            Text("No app shortcuts yet.")
-              .foregroundStyle(.secondary)
-          }
+      if shortcutsOn {
+        SettingsSection(title: "App shortcuts") {
           ForEach(appShortcutRows, id: \.self) { appID in
             appShortcutRow(appID)
           }
           addAppShortcutMenu
-        } else {
-          Text("Turn on keyboard shortcuts above to control a specific app.")
-            .foregroundStyle(.secondary)
+            .settingsRow()
         }
-      } header: {
-        Text("App Shortcuts")
-      } footer: {
-        SettingsFooter(
-          "Mute or adjust one specific app from anywhere, whatever is in front. Nothing is assigned by default. You can also assign one from an app's row in the mixer."
-        )
       }
 
-      Section {
-        Toggle(
+      SettingsSection(
+        title: "Automation",
+        note: "Turn these on only for tools you trust. External control uses a private socket, never the network."
+      ) {
+        SettingsToggle(
+          title: "URL scheme automation",
+          note: "Lets links and other apps send waves:// commands.",
           isOn: Binding(
             get: { store.preferences.enableURLScheme },
             set: {
@@ -64,47 +55,32 @@ struct ControlSettingsView: View {
               store.persistPreferences()
             }
           )
-        ) {
-          Text("URL scheme automation")
-          Text("Lets other apps and links send waves:// commands, like setting a volume or applying a profile.")
-        }
+        )
         .disabled(!store.isAudioRunning)
 
-        Toggle(
+        SettingsToggle(
+          title: "External control",
+          note: "Lets local tools, such as wavesctl or a Stream Deck plugin, read and change your mix.",
           isOn: Binding(
             get: { store.preferences.enableExternalControl },
             set: {
               store.preferences.enableExternalControl = $0
               store.persistPreferences()
-              // Start or stop the socket right now. Without this the toggle
-              // would only take effect on the next launch, and a plugin sitting
-              // on "turn this on in Waves" would keep saying so.
+              // Start or stop the socket now, not at the next launch.
               store.externalControlPreferenceChanged()
             }
           )
-        ) {
-          Text("Allow external control")
-          Text("Lets a Stream Deck plugin, or the wavesctl tool, read your apps and change their volume and mute.")
-        }
-        .disabled(!store.isAudioRunning)
-      } header: {
-        Text("Automation")
-      } footer: {
-        SettingsFooter(
-          "Both are off by default. Turn them on only for automation you trust. External control listens on a private socket that only your user account can reach, never the network."
         )
+        .disabled(!store.isAudioRunning)
       }
     }
     .onAppear { draft.finishPaneReplacement() }
   }
 
-  private static let frontmostActions: [(title: String, action: HotkeyAction)] = [
-    ("Increase volume", .frontmostVolumeUp),
-    ("Decrease volume", .frontmostVolumeDown),
-    ("Toggle mute", .frontmostMute),
-    // Not a frontmost action, but it belongs with the global keys: it is the one
-    // shortcut that works from inside a full-screen app, where the menu bar is
-    // hidden and Waves is otherwise unreachable.
+  private static let globalActions: [(title: String, action: HotkeyAction)] = [
+    ("Front app volume up", .frontmostVolumeUp),
+    ("Front app volume down", .frontmostVolumeDown),
+    ("Mute front app", .frontmostMute),
     ("Show Waves", .showMixer),
   ]
 
@@ -185,19 +161,13 @@ struct ControlSettingsView: View {
     FriendlyAppName.resolve(appID, in: store.session.apps)
   }
 
-  /// One app's three shortcuts, grouped under its name.
-  ///
-  /// Mute first because it is what people come for, but volume belongs here too:
-  /// the release's whole premise is that the app you want a shortcut for is
-  /// rarely the one in front, and leaving per-app volume out would have left
-  /// exactly that gap open.
   @ViewBuilder
   private func appShortcutRow(_ appID: String) -> some View {
     let name = appName(appID)
     // The ✕ on the mute row removes the whole app group, so a row added by
     // mistake can be taken back before any chord is recorded into it.
     shortcutRow(
-      name,
+      "Mute \(name)",
       action: .muteApp(appID),
       canRemoveWhenUnset: true,
       clearRemovesAppGroup: appID
@@ -220,7 +190,7 @@ struct ControlSettingsView: View {
       store: store,
       draft: draft
     )
-    return LabeledContent(title) {
+    return SettingsRow(title: title) {
       ShortcutRecorder(
         action: action,
         draft: draft,

@@ -8,56 +8,25 @@ struct MixerSettingsView: View {
 
   var body: some View {
     SettingsForm {
-      Section {
-        Toggle(
-          "Wave Link compatibility",
-          isOn: Binding(
-            get: { store.preferences.waveLinkCompatibilityEnabled },
-            set: { store.setWaveLinkCompatibilityEnabled($0) }
-          )
-        )
+      appList
+      calls
+      volumeMemory
+      waveLink
+    }
+  }
+
+  private var appList: some View {
+    SettingsSection(title: "App list") {
+      SettingsToggle(
+        title: "Show recent apps",
+        isOn: PreferenceBinding.durable(store: store, \.showRecentApps)
+      )
+      SettingsRow(
+        title: "Keep quiet apps listed",
+        note: "How long an app still counts as playing after its sound stops."
+      ) {
         Picker(
-          "Per-app controller",
-          selection: Binding(
-            get: { store.preferences.perAppAudioController },
-            set: { store.setPerAppAudioController($0) }
-          )
-        ) {
-          ForEach(PerAppAudioController.allCases) { controller in
-            Text(controller.displayName).tag(controller)
-          }
-        }
-        .pickerStyle(.radioGroup)
-        .disabled(!store.preferences.waveLinkCompatibilityEnabled)
-
-        Text(waveLinkControllerDescription)
-          .font(.callout)
-          .foregroundStyle(.secondary)
-
-        if store.preferences.waveLinkCompatibilityEnabled,
-          store.preferences.perAppAudioController == .waves
-        {
-          WaveLinkBridgeStatusRow()
-        }
-      } header: {
-        Text("Wave Link")
-      } footer: {
-        // With compatibility on, the description in the card already says how the
-        // audio path is shared; a second paragraph below it only repeated that.
-        if !store.preferences.waveLinkCompatibilityEnabled {
-          SettingsFooter(
-            "Compatibility is off. Use this only after your custom Wave Link routing prevents a second monitored copy."
-          )
-        }
-      }
-
-      Section {
-        Toggle(isOn: PreferenceBinding.durable(store: store, \.showRecentApps)) {
-          Text("Show recent apps")
-          Text("Keep apps that recently played in the list, not just the ones playing now.")
-        }
-        Picker(
-          "Keep quiet apps in Live",
+          "Keep quiet apps listed",
           selection: Binding(
             get: { store.preferences.liveListLinger },
             set: { store.setLiveListLinger($0) }
@@ -67,50 +36,112 @@ struct MixerSettingsView: View {
             Text(option.displayName).tag(option)
           }
         }
-        .help("How long an app stays in Live after its audio stops.")
-        Toggle(isOn: PreferenceBinding.durable(store: store, \.showSystemProcesses)) {
-          Text("Show system processes")
-          Text("Include macOS background audio processes in the mixer.")
-        }
+        .labelsHidden()
+        .fixedSize()
+      }
+      SettingsToggle(
+        title: "Show system processes",
+        isOn: PreferenceBinding.durable(store: store, \.showSystemProcesses)
+      )
+      SettingsRow(title: "Sort apps by") {
         Picker("Sort apps by", selection: PreferenceBinding.durable(store: store, \.sortMode)) {
           ForEach(SortMode.allCases) { mode in
             Text(mode.displayName).tag(mode)
           }
         }
-      } header: {
-        Text("App List")
-      } footer: {
-        SettingsFooter(
-          "If apps disappear during short pauses or track changes, set Keep quiet apps in Live to Relaxed. If the Live list feels sticky, set it to Brief."
-        )
+        .labelsHidden()
+        .fixedSize()
       }
+    }
+  }
 
-      Section {
-        Toggle(isOn: PreferenceBinding.durable(store: store, \.enablePerDeviceVolumePresets)) {
-          Text("Remember levels per output device")
-          Text("Keep a separate volume, mute, and boost for each app on each output device.")
+  private var calls: some View {
+    let isOn = store.preferences.autoPauseMusicForConferencing
+    return SettingsSection(
+      title: "Calls",
+      note: "Waves never listens to the microphone. It only asks macOS which apps are using it."
+    ) {
+      SettingsToggle(
+        title: "Mute media during calls",
+        note: callMuteNote,
+        isOn: Binding(
+          get: { isOn },
+          set: { store.setAutoPauseMusicEnabled($0) }
+        )
+      )
+      .disabled(!store.isAudioRunning)
+
+      // What each mode does sits under its own button: the default one follows
+      // the app in front, which is not what "during calls" suggests.
+      Picker(
+        "Detect a call",
+        selection: Binding(
+          get: { store.preferences.callDetectionMode },
+          set: { store.setCallDetectionMode($0) }
+        )
+      ) {
+        ForEach(CallDetectionMode.allCases) { mode in
+          VStack(alignment: .leading, spacing: 2) {
+            Text(mode.displayName)
+            SettingsNote(callModeNote(mode))
+          }
+          .padding(.bottom, 6)
+          .tag(mode)
         }
-        .disabled(!store.isAudioRunning)
-        Toggle(
-          isOn: Binding(
-            get: { store.preferences.autoRestoreDevice },
-            set: { store.setAutoRestoreDeviceEnabled($0) }
-          )
-        ) {
-          Text("Restore levels when devices switch")
-          Text("Apply the remembered levels automatically when you change output devices.")
-        }
-        .disabled(!store.isAudioRunning)
+      }
+      .pickerStyle(.radioGroup)
+      .labelsHidden()
+      .disabled(!store.isAudioRunning || !isOn)
+      .settingsRow()
 
-        LabeledContent(
-          "Saved for this device",
-          value: "\(currentDevicePresetCount) \(currentDevicePresetCount == 1 ? "app" : "apps")")
-        LabeledContent("Devices with saved levels", value: "\(devicesWithPresetsCount)")
+      if isOn, store.preferences.callDetectionMode == .microphoneInUse {
+        CallAppsList()
+      }
+    }
+  }
 
-        Button("Clear All Saved Levels…", role: .destructive) {
+  private var callMuteNote: String {
+    var note = "Mutes music and video apps for the call. Browser audio keeps playing."
+    if !store.preferences.autoPauseMusicForConferencing,
+      store.preferences.adaptiveMixMode.usesSpeechFocus
+    {
+      note += " Turning it on also turns off Speech Focus in Adaptive Mix."
+    }
+    return note
+  }
+
+  private func callModeNote(_ mode: CallDetectionMode) -> String {
+    switch mode {
+    case .frontmostCallApp:
+      "Follows the window in front. Media comes back when you switch away from Zoom, Teams, Webex or FaceTime. Browser calls are missed."
+    case .microphoneInUse:
+      "Stays muted whichever window is in front. Any microphone use by an app you choose counts as a call."
+    }
+  }
+
+  private var volumeMemory: some View {
+    SettingsSection(title: "Volume memory") {
+      SettingsToggle(
+        title: "Remember levels per output device",
+        note: "A separate volume, mute and boost for each app on each device.",
+        isOn: PreferenceBinding.durable(store: store, \.enablePerDeviceVolumePresets)
+      )
+      .disabled(!store.isAudioRunning)
+      SettingsToggle(
+        title: "Restore levels when devices switch",
+        isOn: Binding(
+          get: { store.preferences.autoRestoreDevice },
+          set: { store.setAutoRestoreDeviceEnabled($0) }
+        )
+      )
+      .disabled(!store.isAudioRunning || !store.preferences.enablePerDeviceVolumePresets)
+
+      SettingsRow(title: "Saved levels", note: savedLevelsSummary) {
+        Button("Clear All…", role: .destructive) {
           confirmingClearPresets = true
         }
-        .disabled(!hasAnyPresets)
+        .disabled(devicesWithPresetsCount == 0)
+        .accessibilityLabel("Clear all saved levels")
         .confirmationDialog(
           "Clear all saved per-device levels?",
           isPresented: $confirmingClearPresets,
@@ -125,53 +156,16 @@ struct MixerSettingsView: View {
             "Removes the remembered volume, mute, and boost per app for every output device. This can't be undone."
           )
         }
-      } header: {
-        Text("Volume Memory")
-      } footer: {
-        SettingsFooter(
-          "Example: headphones at 40% for Spotify, speakers at 80%. Waves switches between them with the device."
-        )
-      }
-
-      Section {
-        Toggle(
-          isOn: Binding(
-            get: { store.preferences.autoPauseMusicForConferencing },
-            set: { store.setAutoPauseMusicEnabled($0) }
-          )
-        ) {
-          Text("Mute media during calls")
-          Text("Mutes music and video apps while you're on a call, and unmutes them when it ends.")
-        }
-        .disabled(!store.isAudioRunning)
-
-        Picker(
-          "Detect a call",
-          selection: Binding(
-            get: { store.preferences.callDetectionMode },
-            set: { store.setCallDetectionMode($0) }
-          )
-        ) {
-          ForEach(CallDetectionMode.allCases) { mode in
-            Text(mode.displayName).tag(mode)
-          }
-        }
-        .pickerStyle(.radioGroup)
-        .disabled(!store.isAudioRunning || !store.preferences.autoPauseMusicForConferencing)
-
-        if store.preferences.autoPauseMusicForConferencing,
-          store.preferences.callDetectionMode == .microphoneInUse
-        {
-          CallAppsList()
-        }
-      } header: {
-        Text("Calls")
-      } footer: {
-        SettingsFooter(
-          "In front: works with Zoom, Teams, Webex, and FaceTime, but media comes back when you switch to another app, and browser calls aren't detected. Microphone: works with the apps you choose, such as Discord, Slack, or Chrome, but any microphone use by them counts as a call. Waves only asks macOS which apps are using the microphone and never listens to it."
-        )
       }
     }
+  }
+
+  private var savedLevelsSummary: String {
+    guard devicesWithPresetsCount > 0 else { return "Nothing saved yet." }
+    let apps = currentDevicePresetCount
+    let devices = devicesWithPresetsCount
+    return
+      "\(apps) \(apps == 1 ? "app" : "apps") on this output. \(devices) \(devices == 1 ? "device" : "devices") in total."
   }
 
   private var currentDevicePresetCount: Int {
@@ -183,22 +177,51 @@ struct MixerSettingsView: View {
     store.deviceVolumePresets.deviceVolumes.filter { !$0.value.isEmpty }.count
   }
 
-  private var hasAnyPresets: Bool {
-    devicesWithPresetsCount > 0
+  private var waveLink: some View {
+    let isCompatible = store.preferences.waveLinkCompatibilityEnabled
+    return SettingsSection(title: "Elgato Wave Link") {
+      SettingsToggle(
+        title: "Wave Link compatibility",
+        note: isCompatible
+          ? nil
+          : "Leave this off only if your Wave Link routing already prevents a second copy of the same audio.",
+        isOn: Binding(
+          get: { isCompatible },
+          set: { store.setWaveLinkCompatibilityEnabled($0) }
+        )
+      )
+      if isCompatible {
+        SettingsRow(title: "Per-app controller", note: controllerNote) {
+          Picker(
+            "Per-app controller",
+            selection: Binding(
+              get: { store.preferences.perAppAudioController },
+              set: { store.setPerAppAudioController($0) }
+            )
+          ) {
+            ForEach(PerAppAudioController.allCases) { controller in
+              Text(controller.displayName).tag(controller)
+            }
+          }
+          .labelsHidden()
+          .fixedSize()
+        }
+        if store.preferences.perAppAudioController == .waves {
+          WaveLinkBridgeStatusRow()
+            .settingsRow()
+        }
+      }
+    }
   }
 
-  private var waveLinkControllerDescription: String {
-    guard store.preferences.waveLinkCompatibilityEnabled else {
-      return "Waves applies normal per-app routing and ignores Wave Link-specific conflicts."
-    }
+  private var controllerNote: String {
     switch store.preferences.perAppAudioController {
     case .waves:
-      return "Waves stays your per-app mixer. While Wave Link is mixing, Waves sends each app's volume and mute to its own Wave Link software channel so audio is never doubled. Boost, EQ, and output routing stay in Wave Link for those apps."
+      "While Wave Link is mixing, Waves sends volume and mute to each app’s own Wave Link channel. Boost, EQ and output stay in Wave Link."
     case .waveLink:
-      return "Wave Link controls app levels while it is active. Waves monitors affected apps without creating a second route."
+      "Wave Link controls app levels while it is active. Waves watches those apps without adding a second route."
     }
   }
-
 }
 
 /// The apps whose microphone use counts as a call, with Remove buttons and an
@@ -209,8 +232,8 @@ private struct CallAppsList: View {
   var body: some View {
     let chosen = store.callDetectionAppIDs
     if chosen.isEmpty {
-      Text("No apps chosen. Add the app you take calls in.")
-        .foregroundStyle(.secondary)
+      SettingsNote("No apps chosen. Add the app you take calls in.")
+        .settingsRow()
     }
     ForEach(chosen, id: \.self) { appID in
       let name = appName(appID)
@@ -219,9 +242,10 @@ private struct CallAppsList: View {
         Spacer()
         Button("Remove") { store.setCallDetectionApp(appID, isChosen: false) }
           .buttonStyle(.borderless)
-          .controlSize(.small)
           .accessibilityLabel("Remove \(name) from call apps")
       }
+      .padding(.leading, 20)
+      .settingsRow()
     }
     Menu {
       ForEach(addableApps) { app in
@@ -239,6 +263,8 @@ private struct CallAppsList: View {
     .fixedSize()
     .accessibilityLabel("Add a call app")
     .disabled(!store.isAudioRunning)
+    .padding(.leading, 20)
+    .settingsRow()
   }
 
   private var addableApps: [AudioApp] {
@@ -312,17 +338,13 @@ private struct WaveLinkBridgeStatusRow: View {
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
       }
-      DisclosureGroup("Wave Link setup and troubleshooting") {
+      DisclosureGroup("Setup and troubleshooting") {
         VStack(alignment: .leading, spacing: 6) {
-          Text("1. Open Wave Link 3. Keep compatibility on and select Waves as the per-app controller.")
-          Text("2. In Wave Link, give each app its own software channel. Choose Create channel and select the app, then add that channel to the mix you listen to.")
-          Text("3. Choose Test Connection here, play sound in the app, then adjust its volume in Waves.")
-          Text("If connection fails, restart Wave Link and Waves and test again. Use current versions of both apps. If it still fails, open Settings > Diagnostics to copy the report for support.")
-          Text("If a connected app is silent, check its channel and mix mute buttons, mix level, and output device in Wave Link. Boost, EQ, and output routing stay in Wave Link.")
+          SettingsNote("In Wave Link 3, give each app its own software channel and add it to the mix you listen to.")
+          SettingsNote("Then choose Test Connection, play sound in the app and change its volume in Waves.")
+          SettingsNote("If the test fails, restart Wave Link and Waves. If an app is silent, check its channel and mix mutes in Wave Link.")
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
     .accessibilityElement(children: .contain)
