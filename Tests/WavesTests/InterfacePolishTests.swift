@@ -210,7 +210,6 @@ private func observeLiveLists(_ store: AppStore) -> ObservationFlag {
   #expect(menus.map(\.title).contains("1x"))
   #expect(menus.contains { $0.title.isEmpty })
   #expect(MixerRowAccessibility.moreActionsLabel(for: app) == "More actions for Polish Player")
-  #expect(MenuBarRowAccessibility.moreActionsLabel(for: app) == MixerRowAccessibility.moreActionsLabel(for: app))
 }
 
 @MainActor

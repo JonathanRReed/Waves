@@ -6,76 +6,30 @@ struct MenuBarAppList: View {
   @Environment(\.openWindow) private var openWindow
 
   var body: some View {
-    let snapshot = MenuBarLayout.makeAppList(
-      visibleApps: store.visibleApps,
-      includesRecent: store.preferences.showRecentApps,
-      isRecentlyLive: store.isRecentlyLive,
-      isExcluded: store.isExcluded
-    )
+    let snapshot = store.menuBarAppList
 
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(spacing: 0) {
       ScrollView {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(spacing: 0) {
           if snapshot.items.isEmpty, !store.isLoading {
             allQuietState
-          } else {
-            ForEach(snapshot.groups, id: \.self) { group in
-              appGroup(group, snapshot: snapshot)
+          }
+          ForEach(Array(snapshot.items.enumerated()), id: \.element.id) { index, item in
+            // A hairline where pinned, playing and quiet apps meet.
+            if index > 0, snapshot.items[index - 1].group != item.group {
+              Divider()
             }
+            MenuBarAppRow(app: item.app)
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .frame(maxHeight: MenuBarLayout.maximumSectionsHeight)
+      .frame(maxHeight: MenuBarLayout.maximumListHeight)
       .fixedSize(horizontal: false, vertical: true)
       .scrollBounceBehavior(.basedOnSize)
 
-      // Outside the scroll view: seven rows overflow it, and a hint at the
-      // bottom of the scrolled content was out of sight exactly when it
-      // mattered.
+      // Outside the scroll view, so it stays in sight when the rows overflow.
       if snapshot.hiddenCount > 0 {
         overflowButton(snapshot)
-      }
-    }
-  }
-
-  @ViewBuilder
-  private func appGroup(
-    _ group: MenuBarAppGroup,
-    snapshot: MenuBarAppListSnapshot
-  ) -> some View {
-    let items = snapshot.items(in: group)
-
-    if !items.isEmpty {
-      VStack(alignment: .leading, spacing: 6) {
-        if snapshot.groups.count > 1 {
-          WavesSectionHeader(
-            group.title,
-            systemImage: group.systemImage,
-            trailing: AnyView(
-              Text("\(items.count)")
-                .font(.caption2.weight(.semibold).monospacedDigit())
-                .foregroundStyle(WavesDesign.tertiaryColor)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(Color.secondary.opacity(0.15), in: Capsule())
-            )
-          )
-        }
-
-        VStack(spacing: 0) {
-          ForEach(items) { item in
-            MenuBarAppRow(app: item.app)
-              .padding(.horizontal, 8)
-              .padding(.vertical, 7)
-
-            if item.id != items.last?.id {
-              Divider()
-                .padding(.leading, 36)
-            }
-          }
-        }
-        .wavesCard(cornerRadius: 10)
       }
     }
   }
@@ -88,12 +42,13 @@ struct MenuBarAppList: View {
       openWindow(id: AppSceneID.mainWindow)
       NSApp.activate(ignoringOtherApps: true)
     } label: {
-      Label(
-        "View \(snapshot.hiddenCount) more in Waves",
-        systemImage: "ellipsis.circle"
-      )
-      .font(.caption)
-      .foregroundStyle(.secondary)
+      Text("\(snapshot.hiddenCount) more in Waves")
+        .font(.system(size: 11))
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, MenuBarLayout.textInset)
+        .padding(.bottom, 6)
+        .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
     .wavesLinkPointer()
@@ -101,25 +56,20 @@ struct MenuBarAppList: View {
   }
 
   private var allQuietState: some View {
-    VStack(spacing: 8) {
-      WavesMark(size: 28)
-        .opacity(0.8)
+    VStack(spacing: 6) {
       Text("All quiet")
-        .font(.callout.weight(.semibold))
+        .font(.system(size: 13, weight: .semibold))
       Text("Play audio in an app and it will appear here.")
-        .font(.caption)
+        .font(.system(size: 11))
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-      Button("Refresh") {
-        store.refresh()
-      }
-      .controlSize(.small)
-      .accessibilityLabel("Refresh app list")
-      .padding(.top, 1)
+      Button("Refresh") { store.refresh() }
+        .controlSize(.small)
+        .accessibilityLabel("Refresh app list")
+        .padding(.top, 2)
     }
     .frame(maxWidth: .infinity)
-    .padding(.vertical, 16)
-    .padding(.horizontal, 12)
+    .padding(.vertical, 20)
   }
 }
