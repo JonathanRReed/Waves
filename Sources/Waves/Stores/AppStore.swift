@@ -201,6 +201,13 @@ final class AppStore {
   /// Set by the app delegate, which owns the server.
   @ObservationIgnored var controlSocketDiagnostics: (() -> ControlSocketDiagnostics)?
 
+  /// The app in front, as the hotkeys see it. Replaced in tests.
+  @ObservationIgnored var currentFrontmostApplication: () -> FrontmostApplication? = {
+    NSWorkspace.shared.frontmostApplication.map {
+      FrontmostApplication(bundleID: $0.bundleIdentifier, pid: $0.processIdentifier, name: $0.localizedName)
+    }
+  }
+
   /// Releases and restores Waves's own registrations. Set by the app delegate.
   ///
   /// A recorder must call `setHotkeysSuspended(true)` while it is open. Waves's
@@ -713,11 +720,7 @@ final class AppStore {
         installLocation: installLocationClassification,
         installationAdvisoryAcknowledged: installationAdvisoryAcknowledged,
         requestedSetupReplay: requestedSetupReplay,
-        hasEligibleTourApp: session.apps.contains { app in
-          app.routingState == .managed
-            && isLive(app)
-            && !preferences.excludedAppIDs.contains(app.logicalID)
-        }
+        hasEligibleTourApp: visibleAppsUnordered.contains(where: isEligibleTourApp)
       )
     )
   }
@@ -849,12 +852,15 @@ final class AppStore {
   }
 
   private var eligibleGuidedTourApp: AudioApp? {
-    visibleApps.first { app in
-      app.routingState == .managed
-        && isLive(app)
-        && !preferences.excludedAppIDs.contains(app.logicalID)
-        && MixerRouteControlPolicy(app: app).allowsAudioControl
-    }
+    visibleApps.first(where: isEligibleTourApp)
+  }
+
+  /// A playing app the user can adjust, whether or not Waves manages it yet:
+  /// on a fresh install nothing is managed until the tour's first change.
+  private func isEligibleTourApp(_ app: AudioApp) -> Bool {
+    isLive(app)
+      && !preferences.excludedAppIDs.contains(app.logicalID)
+      && MixerRouteControlPolicy(app: app).allowsAudioControl
   }
 
   /// Whether the mixer can be shown immediately, before audio startup finishes.
@@ -1299,31 +1305,27 @@ final class AppStore {
     }
   }
 
-  /// Resolves the app a global hotkey should act on. Prefers the OS-frontmost
-  /// application (the one the user is actually looking at) when Waves manages it,
-  /// mirroring checkAutoPauseMusic's frontmost detection. Falls back to the
-  /// sort-first active/visible app only when no managed match exists, so an
-  /// audible background app no longer steals the hotkey from a silent focused one.
+  /// The mixer row for the app the user is working in, which a global hotkey
+  /// acts on. Never another row: a shortcut pressed in Notes must not change
+  /// Spotify's saved level. Nil, with a note, when that app has no row.
   private func frontmostManagedApp() -> AudioApp? {
-    let frontmost = NSWorkspace.shared.frontmostApplication
-    // A hot key fires even while Waves' own mixer/Settings window is frontmost.
-    // There is no single "the app the user is working in" in that case —
-    // falling through to the activeApps/visibleApps.first fallback below would
-    // silently act on an arbitrary row instead of the one the user actually has
-    // in view. Do nothing instead.
-    guard frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+    // Waves itself in front has no row to act on.
+    guard let frontmost = currentFrontmostApplication(),
+      frontmost.pid != ProcessInfo.processInfo.processIdentifier
+    else {
       return nil
     }
-    let bundleID = frontmost?.bundleIdentifier
-    let pid = frontmost?.processIdentifier
-    if bundleID != nil || pid != nil {
-      if let match = visibleApps.first(where: { app in
-        (bundleID != nil && app.bundleID == bundleID) || (pid != nil && app.pid == pid)
-      }) {
-        return match
-      }
+    if let match = visibleApps.first(where: { app in
+      (frontmost.bundleID != nil && app.bundleID == frontmost.bundleID) || app.pid == frontmost.pid
+    }) {
+      return match
     }
-    return activeApps.first ?? visibleApps.first
+    showToast(
+      title: "Shortcut not applied",
+      detail: "\(frontmost.name ?? "The app in front") isn't in the mixer.",
+      kind: .info
+    )
+    return nil
   }
 
   /// Sidechain focus must represent the actual foreground application. Unlike

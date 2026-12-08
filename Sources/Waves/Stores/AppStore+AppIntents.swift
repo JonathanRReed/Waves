@@ -778,13 +778,14 @@ extension AppStore {
     appIntentCoordinator.registerVolumeDebounce(task, token: token, appID: appID)
   }
 
+  @discardableResult
   func commitDesiredVolume(
     _ immediateValue: Float? = nil,
     for app: AudioApp,
     reason: AppRouteIntentReason = .userEdit
-  ) {
-    guard requireAudioRunning() else { return }
-    guard !isExcluded(app) else { return }
+  ) -> Task<AppIntentApplyResult, Never>? {
+    guard requireAudioRunning() else { return nil }
+    guard !isExcluded(app) else { return nil }
     let appID = app.logicalID
     // The drag is over; no in-flight nudge should land after the commit and
     // reinstate an intermediate value.
@@ -794,7 +795,7 @@ extension AppStore {
     heldMenuBarAppList = nil
     // A mouse-up after a grab that never moved has nothing to commit, and must
     // not start managing an app nobody adjusted.
-    guard immediateValue != nil || pendingValue != nil else { return }
+    guard immediateValue != nil || pendingValue != nil else { return nil }
     let current = session.apps.first(matchingAppKey: appID) ?? app
     let rawTarget =
       immediateValue.flatMap { $0.isFinite ? $0 : nil }
@@ -806,7 +807,7 @@ extension AppStore {
     if reason == .userEdit, abs(before - target) >= Self.volumeUndoTolerance {
       volumeUndo[appID] = VolumeUndo(volume: before, outputUID: current.targetDeviceUID ?? currentDeviceID)
     }
-    startAppIntentTransaction(
+    return startAppIntentTransaction(
       forAppID: appID,
       overrides: AppIntentOverrides(desiredVolume: target),
       reason: reason,
@@ -825,18 +826,19 @@ extension AppStore {
     appIntentCoordinator.retainAppState(in: currentAppIDs)
   }
 
+  @discardableResult
   func setMuted(
     _ isMuted: Bool,
     for app: AudioApp,
     reason: AppRouteIntentReason = .userEdit
-  ) {
-    guard requireAudioRunning() else { return }
-    guard !isExcluded(app) else { return }
+  ) -> Task<AppIntentApplyResult, Never>? {
+    guard requireAudioRunning() else { return nil }
+    guard !isExcluded(app) else { return nil }
     if reason != .automation {
-      appIntentCoordinator.releaseAutomaticMute(for: app.logicalID)
       solo?.userChangedAppIDs.insert(app.logicalID)
     }
-    startAppIntentTransaction(
+    // A call or solo mute stays Waves' to undo until this change is accepted.
+    return startAppIntentTransaction(
       forAppID: app.logicalID,
       overrides: AppIntentOverrides(isMuted: isMuted, muteSource: .user),
       reason: reason,
@@ -846,8 +848,8 @@ extension AppStore {
         successDetail: app.displayName,
         failureTitle: "Mute toggle failed"
       ),
-      optimistic: reason != .automation,
-      releasesAutomaticMuteOnAcceptance: reason == .automation
+      optimistic: true,
+      releasesAutomaticMuteOnAcceptance: true
     )
   }
 

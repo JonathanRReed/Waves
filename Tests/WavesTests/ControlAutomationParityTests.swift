@@ -109,6 +109,33 @@ private let unsupportedID = "com.example.unsupported"
   #expect(response == .failure(id: 9, .notApplied))
 }
 
+// MARK: - volume and mute
+
+@MainActor
+@Test func volumeAndMuteAnswerOnlyOnceTheRouteHasTakenThem() async {
+  let backend = PreviewAudioControlBackend(snapshot: paritySnapshot())
+  let store = await makeParityStore(backend: backend)
+  await backend.stop()
+  for request in [
+    ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2),
+    ControlRequest(id: 2, cmd: .adjustVolume, app: managedID, delta: -0.1),
+    ControlRequest(id: 3, cmd: .setMute, app: managedID, muted: true),
+    ControlRequest(id: 4, cmd: .toggleMute, app: managedID),
+  ] {
+    let response = await handle(store, request)
+    #expect(response == .failure(id: request.id, .notApplied), "\(request.cmd) reported success for a change that failed")
+  }
+}
+
+@MainActor
+@Test func volumeAndMuteReportTheValueThatLanded() async {
+  let store = await makeParityStore()
+  let volume = await handle(store, ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2))
+  #expect(volume == ControlResponse(id: 1, ok: true, app: managedID, volume: 0.2))
+  let mute = await handle(store, ControlRequest(id: 2, cmd: .setMute, app: managedID, muted: true))
+  #expect(mute == ControlResponse(id: 2, ok: true, app: managedID, muted: true))
+}
+
 // MARK: - apply-profile
 
 @MainActor
@@ -419,7 +446,7 @@ private final class ParityPreferencesStore: PreferencesPersisting, @unchecked Se
     value = preferences
   }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class ParityProfilesStore: ProfilesPersisting, @unchecked Sendable {
@@ -427,7 +454,7 @@ private final class ParityProfilesStore: ProfilesPersisting, @unchecked Sendable
   func load(defaults: [Profile]) -> [Profile] { value }
   func save(_ profiles: [Profile]) async throws { value = profiles }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class ParitySessionStore: SessionPersisting, @unchecked Sendable {
@@ -436,7 +463,7 @@ private final class ParitySessionStore: SessionPersisting, @unchecked Sendable {
   func load() -> AudioSessionSnapshot? { snapshot }
   func save(_ snapshot: AudioSessionSnapshot) async throws { self.snapshot = snapshot }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class ParityDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
@@ -444,7 +471,7 @@ private final class ParityDevicePresetsStore: DeviceVolumePresetsPersisting, @un
   func load() -> DeviceVolumePresets { value }
   func save(_ presets: DeviceVolumePresets) async throws { value = presets }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor

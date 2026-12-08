@@ -742,15 +742,20 @@ extension AppStore {
   /// Sets boost for an external client and reports what the route actually
   /// did. Callers have already applied the mixer's eligibility rules.
   func applyExternalBoost(_ boost: Float, to app: AudioApp) async -> AppIntentApplyOutcome {
-    guard let transaction = setVolumeBoost(boost, for: app, reason: .automation) else {
-      return .failed
-    }
+    await externalControlResult(setVolumeBoost(boost, for: app, reason: .automation)).outcome
+  }
+
+  /// Waits for a change an external client asked for. A change that never
+  /// started fails, and one a newer change to the same app replaced is
+  /// superseded, since its own result would still say applied.
+  func externalControlResult(
+    _ transaction: Task<AppIntentApplyResult, Never>?
+  ) async -> (outcome: AppIntentApplyOutcome, app: AudioApp?) {
+    guard let transaction else { return (.failed, nil) }
     let result = await transaction.value
-    // A newer change to the same app can land while this one is finishing; its
-    // own result would still say applied.
-    guard !appIntentCoordinator.hasNewerGeneration(than: result.generation, for: app.logicalID)
-    else { return .superseded }
-    return result.outcome
+    guard !appIntentCoordinator.hasNewerGeneration(than: result.generation, for: result.appID)
+    else { return (.superseded, result.resultingApp) }
+    return (result.outcome, result.resultingApp)
   }
 
   /// Applies a profile for an external client and waits for its result.
