@@ -330,6 +330,7 @@ extension AppStore {
       LaunchPerformanceRecorder.active?.mark(.snapshotReady)
       guard !Task.isCancelled, startupState != .shuttingDown else { return }
       session = mergedSession(with: built, cached: warmSnapshot)
+      lastHandledOutputDeviceID = currentDeviceID
       cleanupStaleEntries()
       await reapplyRestoredAudioState()
       LaunchPerformanceRecorder.active?.mark(.restoredRoutesReady)
@@ -367,25 +368,23 @@ extension AppStore {
   }
 
   private func presentRecoveredStoreWarningIfNeeded() {
-    // One combined toast for every store that had to reset a corrupted file — the
-    // originals are preserved beside the replacements, and the user deserves to
-    // know both facts instead of seeing a silent reset.
-    var recoveredStores: [String] = []
-    if didRecoverCorruptDeviceVolumePresets { recoveredStores.append("device presets") }
-    if didRecoverCorruptProfiles { recoveredStores.append("profiles") }
-    if didRecoverCorruptPreferences { recoveredStores.append("settings") }
-    if didRecoverCorruptSession { recoveredStores.append("session") }
-    didRecoverCorruptDeviceVolumePresets = false
-    didRecoverCorruptProfiles = false
-    didRecoverCorruptPreferences = false
-    didRecoverCorruptSession = false
-    if !recoveredStores.isEmpty {
-      showToast(
-        title: "Saved data recovered",
-        detail: "Corrupted \(recoveredStores.joined(separator: ", ")) reset to defaults. Originals kept as .corrupt files.",
-        kind: .warning
-      )
+    guard !hasAnnouncedRecoveredStoreFiles, !recoveredStoreFiles.isEmpty else { return }
+    hasAnnouncedRecoveredStoreFiles = true
+    let names = recoveredStoreFiles.map(\.store.displayName)
+    let lost = recoveredStoreFiles.filter { $0.backupURL == nil }.map(\.store.displayName)
+    let kept: String
+    if lost.isEmpty {
+      kept = "Originals kept as .corrupt files."
+    } else if lost.count == names.count {
+      kept = "The originals could not be kept."
+    } else {
+      kept = "Originals kept as .corrupt files, except \(lost.joined(separator: ", "))."
     }
+    showToast(
+      title: "Saved data recovered",
+      detail: "Corrupted \(names.joined(separator: ", ")) reset to defaults. \(kept)",
+      kind: .warning
+    )
   }
 
   @discardableResult
@@ -486,12 +485,12 @@ extension AppStore {
     }
 
     do {
-      let knownAppIDs = Set(session.apps.map(\.logicalID))
+      let knownLifetimes = knownProcessLifetimes()
       let refreshed = try await backend.refresh()
       guard !Task.isCancelled, startupState == .running else { return false }
       session = mergedSession(with: refreshed, cached: session)
       cleanupStaleEntries()
-      await restoreNewlyAppearedConfiguredApps(excluding: knownAppIDs)
+      await restoreNewlyAppearedConfiguredApps(excluding: knownLifetimes)
       guard !Task.isCancelled, startupState == .running else { return false }
       persistSessionSnapshot()
       diagnostics = await backend.diagnosticsReport()
@@ -548,13 +547,13 @@ extension AppStore {
     defer { isRunningSessionMaintenance = false }
 
     do {
-      let knownAppIDs = Set(session.apps.map(\.logicalID))
+      let knownLifetimes = knownProcessLifetimes()
       let rebuilt = try await backend.refresh()
       let merged = mergedSession(with: rebuilt, cached: session)
       if !Self.sessionContentMatches(merged, session) {
         session = merged
         cleanupStaleEntries()
-        await restoreNewlyAppearedConfiguredApps(excluding: knownAppIDs)
+        await restoreNewlyAppearedConfiguredApps(excluding: knownLifetimes)
         persistSessionSnapshot()
       }
       let refreshedDiagnostics = await backend.diagnosticsReport(
@@ -743,15 +742,20 @@ extension AppStore {
   /// Sets boost for an external client and reports what the route actually
   /// did. Callers have already applied the mixer's eligibility rules.
   func applyExternalBoost(_ boost: Float, to app: AudioApp) async -> AppIntentApplyOutcome {
-    guard let transaction = setVolumeBoost(boost, for: app, reason: .automation) else {
-      return .failed
-    }
+    await externalControlResult(setVolumeBoost(boost, for: app, reason: .automation)).outcome
+  }
+
+  /// Waits for a change an external client asked for. A change that never
+  /// started fails, and one a newer change to the same app replaced is
+  /// superseded, since its own result would still say applied.
+  func externalControlResult(
+    _ transaction: Task<AppIntentApplyResult, Never>?
+  ) async -> (outcome: AppIntentApplyOutcome, app: AudioApp?) {
+    guard let transaction else { return (.failed, nil) }
     let result = await transaction.value
-    // A newer change to the same app can land while this one is finishing; its
-    // own result would still say applied.
-    guard !appIntentCoordinator.hasNewerGeneration(than: result.generation, for: app.logicalID)
-    else { return .superseded }
-    return result.outcome
+    guard !appIntentCoordinator.hasNewerGeneration(than: result.generation, for: result.appID)
+    else { return (.superseded, result.resultingApp) }
+    return (result.outcome, result.resultingApp)
   }
 
   /// Applies a profile for an external client and waits for its result.

@@ -919,7 +919,7 @@ private final class PrivacyPreferencesStore: PreferencesPersisting, @unchecked S
   }
 
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 
   func suspendNextSave() async {
     await saveGate.arm()
@@ -974,7 +974,7 @@ private final class PrivacyProfilesStore: ProfilesPersisting, @unchecked Sendabl
   func load(defaults: [Profile]) -> [Profile] { defaults }
   func save(_ profiles: [Profile]) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class PrivacySessionStore: SessionPersisting, @unchecked Sendable {
@@ -987,14 +987,14 @@ private final class PrivacySessionStore: SessionPersisting, @unchecked Sendable 
   func load() -> AudioSessionSnapshot? { value }
   func save(_ snapshot: AudioSessionSnapshot) async throws { value = snapshot }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class PrivacyDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
   func load() -> DeviceVolumePresets { DeviceVolumePresets() }
   func save(_ presets: DeviceVolumePresets) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor

@@ -60,8 +60,8 @@ final class DeviceVolumePresetsStore: @unchecked Sendable {
     }
   }
 
-  func consumeDidRecoverFromCorruptFile() -> Bool {
-    engine.consumeDidRecoverFromCorruptFile()
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? {
+    engine.consumeCorruptFileRecovery()
   }
 
   func save(_ presets: DeviceVolumePresets) async throws {

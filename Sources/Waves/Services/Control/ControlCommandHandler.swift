@@ -59,7 +59,7 @@ struct ControlCommandHandler {
     case .getIcon:
       response = await handleGetIcon(request)
     case .setVolume, .adjustVolume, .setMute, .toggleMute:
-      response = handleMutation(request)
+      response = await handleMutation(request)
     case .setBoost:
       response = await handleSetBoost(request)
     case .listProfiles:
@@ -135,16 +135,15 @@ struct ControlCommandHandler {
     return .success(app)
   }
 
-  private func handleMutation(_ request: ControlRequest) -> ControlResponse {
+  /// Answers only once the change has landed, with the confirmed value.
+  private func handleMutation(_ request: ControlRequest) async -> ControlResponse {
     let app: AudioApp
     switch mutationTarget(request) {
     case let .success(target): app = target
     case let .failure(error): return .failure(id: request.id, error)
     }
     let appID = app.logicalID
-
-    var response = ControlResponse.success(id: request.id)
-    response.app = appID
+    let transaction: Task<AppIntentApplyResult, Never>?
 
     switch request.cmd {
     case .setVolume:
@@ -155,8 +154,7 @@ struct ControlCommandHandler {
         return .failure(id: request.id, .missingParameter)
       }
       store.setDesiredVolume(clamped, for: app)
-      store.commitDesiredVolume(for: app)
-      response.volume = clamped
+      transaction = store.commitDesiredVolume(for: app)
 
     case .adjustVolume:
       guard let delta = request.delta, delta.isFinite,
@@ -167,26 +165,39 @@ struct ControlCommandHandler {
         return .failure(id: request.id, .missingParameter)
       }
       store.setDesiredVolume(clamped, for: app)
-      store.commitDesiredVolume(for: app)
-      response.volume = clamped
+      transaction = store.commitDesiredVolume(for: app)
 
     case .setMute:
       guard let muted = request.muted else {
         return .failure(id: request.id, .missingParameter)
       }
-      store.setMuted(muted, for: app)
-      response.muted = muted
+      transaction = store.setMuted(muted, for: app)
 
     case .toggleMute:
-      let muted = !app.isMuted
-      store.setMuted(muted, for: app)
-      response.muted = muted
+      transaction = store.setMuted(!app.isMuted, for: app)
 
     default:
       return .failure(id: request.id, .malformedRequest)
     }
 
-    return response
+    let result = await store.externalControlResult(transaction)
+    switch result.outcome {
+    case .applied, .noChange:
+      var response = ControlResponse.success(id: request.id)
+      response.app = appID
+      if request.cmd == .setVolume || request.cmd == .adjustVolume {
+        response.volume = result.app?.desiredVolume
+      } else {
+        response.muted = result.app?.isMuted
+      }
+      return response
+    case .excluded:
+      return .failure(id: request.id, .appExcluded)
+    case .unavailable, .unsupported:
+      return .failure(id: request.id, .routeUnavailable)
+    case .superseded, .failed:
+      return .failure(id: request.id, .notApplied)
+    }
   }
 
   /// Boost is the one control that makes an app louder than its own level,

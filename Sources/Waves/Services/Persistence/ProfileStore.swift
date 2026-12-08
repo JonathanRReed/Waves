@@ -2,6 +2,16 @@ import Foundation
 import OSLog
 import WavesAudioCore
 
+enum ProfileStoreError: LocalizedError, Equatable {
+  case tooManyProfiles(maximum: Int)
+
+  var errorDescription: String? {
+    switch self {
+    case .tooManyProfiles(let maximum): "Waves keeps up to \(maximum) profiles."
+    }
+  }
+}
+
 final class ProfileStore: @unchecked Sendable {
   /// Legacy location from when profiles were called "presets". Migrated on
   /// first load so existing users keep their saved mixes.
@@ -85,11 +95,16 @@ final class ProfileStore: @unchecked Sendable {
     return defaults
   }
 
-  func consumeDidRecoverFromCorruptFile() -> Bool {
-    engine.consumeDidRecoverFromCorruptFile()
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? {
+    engine.consumeCorruptFileRecovery()
   }
 
+  /// Refuses a library larger than `load` accepts, which would otherwise be
+  /// written now and replaced with the defaults at the next launch.
   func save(_ profiles: [Profile]) async throws {
+    guard profiles.count <= ProfilePayloadDecoder.maxProfiles else {
+      throw ProfileStoreError.tooManyProfiles(maximum: ProfilePayloadDecoder.maxProfiles)
+    }
     try await engine.save(profiles)
   }
 

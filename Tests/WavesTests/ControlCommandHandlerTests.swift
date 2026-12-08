@@ -219,7 +219,7 @@ private final class HandlerPreferencesStore: PreferencesPersisting, @unchecked S
   func load() -> UserPreferences { value }
   func save(_ preferences: UserPreferences) async throws { value = preferences }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class HandlerProfilesStore: ProfilesPersisting, @unchecked Sendable {
@@ -227,7 +227,7 @@ private final class HandlerProfilesStore: ProfilesPersisting, @unchecked Sendabl
   func load(defaults: [Profile]) -> [Profile] { value }
   func save(_ profiles: [Profile]) async throws { value = profiles }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class HandlerSessionStore: SessionPersisting, @unchecked Sendable {
@@ -238,7 +238,7 @@ private final class HandlerSessionStore: SessionPersisting, @unchecked Sendable 
   func load() -> AudioSessionSnapshot? { snapshot }
   func save(_ snapshot: AudioSessionSnapshot) async throws { self.snapshot = snapshot }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class HandlerDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
@@ -246,7 +246,7 @@ private final class HandlerDevicePresetsStore: DeviceVolumePresetsPersisting, @u
   func load() -> DeviceVolumePresets { value }
   func save(_ presets: DeviceVolumePresets) async throws { value = presets }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor

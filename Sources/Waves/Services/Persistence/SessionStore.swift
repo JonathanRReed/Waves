@@ -57,8 +57,8 @@ final class SessionStore: @unchecked Sendable {
     return snapshot
   }
 
-  func consumeDidRecoverFromCorruptFile() -> Bool {
-    engine.consumeDidRecoverFromCorruptFile()
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? {
+    engine.consumeCorruptFileRecovery()
   }
 
   func save(_ snapshot: AudioSessionSnapshot) async throws {

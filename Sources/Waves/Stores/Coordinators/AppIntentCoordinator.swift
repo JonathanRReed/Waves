@@ -31,6 +31,9 @@ struct AppIntentTransactionStart: Sendable {
   let intent: AppRouteIntent
   let projection: AppIntentProjection?
   let projectedMuteSource: MuteSource?
+  /// The row's mute source before this transaction, kept by a result that was
+  /// not accepted.
+  let priorMuteSource: MuteSource?
 }
 
 enum AppIntentCompletionDisposition: Equatable, Sendable {
@@ -175,7 +178,8 @@ final class AppIntentCoordinator {
       token: token,
       intent: intent,
       projection: projection,
-      projectedMuteSource: projectedMuteSource
+      projectedMuteSource: projectedMuteSource,
+      priorMuteSource: sessionApp?.muteSource
     )
   }
 
@@ -284,7 +288,7 @@ final class AppIntentCoordinator {
     _ result: AppIntentApplyResult,
     intent: AppRouteIntent,
     projectedMuteSource: MuteSource?,
-    cachedApp: AudioApp?,
+    priorMuteSource: MuteSource?,
     pinnedAppIDs: Set<String>,
     excludedAppIDs: Set<String>
   ) -> AppIntentRuntimeReconciliation {
@@ -294,9 +298,9 @@ final class AppIntentCoordinator {
       if resultingApp.isMuted {
         let accepted = result.outcome == .applied || result.outcome == .noChange
         resultingApp.muteSource =
-          intent.reason == .automation && !accepted
-          ? (cachedApp?.muteSource ?? resultingApp.muteSource)
-          : (projectedMuteSource ?? resultingApp.muteSource)
+          accepted
+          ? (projectedMuteSource ?? resultingApp.muteSource)
+          : (priorMuteSource ?? resultingApp.muteSource)
       } else {
         resultingApp.muteSource = .user
       }

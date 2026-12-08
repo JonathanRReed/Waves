@@ -744,7 +744,7 @@ private final class ShutdownPreferencesStore: PreferencesPersisting, @unchecked 
   func flush() async throws {
     recorder.append("preferences.flush")
   }
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class ShutdownProfilesStore: ProfilesPersisting, @unchecked Sendable {
@@ -753,7 +753,7 @@ private final class ShutdownProfilesStore: ProfilesPersisting, @unchecked Sendab
   func load(defaults: [Profile]) -> [Profile] { defaults }
   func save(_ profiles: [Profile]) async throws { recorder.append("profiles.save") }
   func flush() async throws { recorder.append("profiles.flush") }
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class ShutdownSessionStore: SessionPersisting, @unchecked Sendable {
@@ -769,7 +769,7 @@ private final class ShutdownSessionStore: SessionPersisting, @unchecked Sendable
     recorder.append("session.save")
   }
   func flush() async throws { recorder.append("session.flush") }
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private final class ShutdownDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
@@ -778,7 +778,7 @@ private final class ShutdownDevicePresetsStore: DeviceVolumePresetsPersisting, @
   func load() -> DeviceVolumePresets { DeviceVolumePresets() }
   func save(_ presets: DeviceVolumePresets) async throws { recorder.append("presets.save") }
   func flush() async throws { recorder.append("presets.flush") }
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor
