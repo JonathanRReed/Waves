@@ -67,6 +67,12 @@ struct HostedUIInteractionTask9Tests {
     await fixture.store.drainAppIntentTransactions()
     #expect(fixture.store.session.apps.first?.targetDeviceUID == fixture.device.id)
 
+    managedSurface.sendKey("s", keyCode: UInt16(kVK_ANSI_S))
+    #expect(fixture.store.soloAppID == managed.logicalID)
+    managedSurface.sendKey("s", keyCode: UInt16(kVK_ANSI_S))
+    #expect(fixture.store.soloAppID == nil)
+    await fixture.store.drainAppIntentTransactions()
+
     let exhausted = task9InteractionApp(
       state: .error,
       context: .geometryRecoveryExhausted

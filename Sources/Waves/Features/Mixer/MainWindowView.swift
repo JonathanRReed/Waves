@@ -27,26 +27,22 @@ struct MainWindowView: View {
       if store.isWarmingUp
         || (store.isLoading && store.privacySetupPresentationState == .hidden)
       {
-        HStack(spacing: 10) {
-          ProgressView()
-            .controlSize(.small)
-          Text(store.isWarmingUp ? "Starting audio" : "Refreshing")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-          store.isWarmingUp ? "Starting audio, in progress" : "Refreshing, in progress"
-        )
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(theme.accent.opacity(0.22)))
-        .padding(.top, 12)
-        .padding(.leading, 14)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
+        Text(store.isWarmingUp ? "Starting audio" : "Refreshing")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .accessibilityLabel(
+            store.isWarmingUp ? "Starting audio, in progress" : "Refreshing, in progress"
+          )
+          .padding(.horizontal, 12)
+          .padding(.vertical, 8)
+          .background(.ultraThinMaterial, in: Capsule())
+          .overlay(Capsule().strokeBorder(theme.accent.opacity(0.22)))
+          .padding(.top, 12)
+          .padding(.leading, 14)
+          .frame(maxWidth: .infinity, alignment: .topLeading)
       }
     }
+    .pausesAnimationWhileWindowHidden()
     .background(WavesBackground())
     .overlayPreferenceValue(GuidedTourTargetBoundsPreferenceKey.self) { targetBounds in
       GeometryReader { proxy in
@@ -219,7 +215,7 @@ struct MainWindowView: View {
         onSaveCurrentMix: { isSavingCurrentMix = true },
         onEditProfile: presentEditProfile
       )
-      .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 300)
+      .navigationSplitViewColumnWidth(min: 190, ideal: 208, max: 280)
     } detail: {
       if selection == .sound {
         SoundWorkspaceView()
@@ -244,6 +240,23 @@ struct MainWindowView: View {
 
   @ToolbarContentBuilder
   private var mixerToolbar: some ToolbarContent {
+    // The output reads as the window's title, so it gets no button backing.
+    if #available(macOS 26.0, *) {
+      ToolbarItem(placement: .navigation) {
+        OutputDeviceMenu()
+      }
+      .sharedBackgroundVisibility(.hidden)
+    } else {
+      ToolbarItem(placement: .navigation) {
+        OutputDeviceMenu()
+      }
+    }
+
+    // With the title hidden, only a spacer keeps the actions at the far end.
+    ToolbarItem {
+      Spacer()
+    }
+
     ToolbarItemGroup(placement: .primaryAction) {
       // Appears only while there's a mix to go back to: after a profile with
       // saved levels is applied, one click returns every app to its
@@ -272,27 +285,13 @@ struct MainWindowView: View {
           }
         }
       } label: {
-        Image(systemName: "waveform.badge.plus")
+        Label("Adaptive Mix", systemImage: "waveform.badge.plus")
+          .labelStyle(.iconOnly)
           .foregroundStyle(theme.accentOrSecondary(store.preferences.adaptiveMixMode != .off))
       }
       .help("Adaptive Mix: \(store.preferences.adaptiveMixMode.displayName)")
       .accessibilityLabel("Adaptive Mix")
       .accessibilityValue(store.preferences.adaptiveMixMode.displayName)
-
-      Button {
-        store.refresh()
-      } label: {
-        if store.isRefreshing {
-          ProgressView().controlSize(.small)
-        } else {
-          Image(systemName: "arrow.clockwise")
-        }
-      }
-      .disabled(store.isRefreshing)
-      .help("Refresh App List (⌘R)")
-      .accessibilityLabel(store.isRefreshing ? "Refreshing app list, in progress" : "Refresh app list")
-      .accessibilityHint("Refreshes running apps and audio session state.")
-      .keyboardShortcut("r", modifiers: [.command])
     }
   }
 
@@ -431,7 +430,7 @@ enum SourceFilter: String, CaseIterable, Identifiable {
     switch self {
     case .running: "Running"
     case .pinned: "Pinned"
-    case .frontmost: "Live"
+    case .frontmost: "Playing"
     case .recent: "Recent"
     }
   }
@@ -447,23 +446,12 @@ enum SourceFilter: String, CaseIterable, Identifiable {
     }
   }
 
-  func detail(count: Int) -> String {
-    let label: String
-    switch self {
-    case .running: label = count == 1 ? "running app" : "running apps"
-    case .pinned: label = count == 1 ? "pinned app" : "pinned apps"
-    case .frontmost: label = count == 1 ? "live app" : "live apps"
-    case .recent: label = count == 1 ? "recent app" : "recent apps"
-    }
-    return "\(count) \(label)"
-  }
-
   var systemImage: String {
     switch self {
-    case .running: "square.stack.3d.up.fill"
-    case .pinned: "pin.fill"
+    case .running: "square.stack"
+    case .pinned: "pin"
     case .frontmost: "waveform"
-    case .recent: "clock.fill"
+    case .recent: "clock"
     }
   }
 
@@ -471,7 +459,7 @@ enum SourceFilter: String, CaseIterable, Identifiable {
     switch self {
     case .running: "No Running Apps"
     case .pinned: "No Pinned Apps"
-    case .frontmost: "No Live Apps"
+    case .frontmost: "Nothing Playing"
     case .recent: "No Recent Apps"
     }
   }
@@ -489,7 +477,7 @@ enum SourceFilter: String, CaseIterable, Identifiable {
     case .pinned:
       return "Pin apps from the list to keep them here and at the top of the menu bar."
     case .frontmost:
-      return "Start playback in an app, then refresh if it does not appear here."
+      return "Start playback in an app and it shows up here."
     case .recent:
       return "Apps appear here when they're not actively playing audio."
     }
@@ -509,35 +497,17 @@ private struct SidebarView: View {
 
   var body: some View {
     List(selection: $selection) {
-      Section("Sound") {
-        Label {
-          VStack(alignment: .leading, spacing: 1) {
-            Text("Sound")
-            Text("EQ and Adaptive Mix")
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-          }
-        } icon: {
-          Image(systemName: "waveform.and.magnifyingglass")
-            .foregroundStyle(theme.accentOrSecondary(selection == .sound))
-        }
-        .tag(MixerScope.sound)
-      }
-
-      Section("Sources") {
-        // One evaluation feeds every row's count and the Live row's animation,
-        // instead of each row re-deriving the sorted app list for itself.
-        let counts = store.sourceCounts
-        ForEach(availableFilters) { filter in
-          SourceFilterRow(
-            filter: filter,
-            countText: filter.detail(count: filter.count(in: counts)),
-            // The Live row's waveform comes alive whenever something is playing.
-            isLive: filter == .frontmost && counts.live > 0
-          )
+      // One evaluation feeds every row's count instead of each row re-deriving
+      // the sorted app list for itself.
+      let counts = store.sourceCounts
+      ForEach(availableFilters) { filter in
+        SidebarLabel(title: filter.title, systemImage: filter.systemImage)
+          .badge(filter.count(in: counts))
           .tag(MixerScope.source(filter))
-        }
       }
+      SidebarLabel(title: "Sound", systemImage: "slider.vertical.3")
+        .help("Equalizer and Adaptive Mix")
+        .tag(MixerScope.sound)
 
       Section {
         if store.profiles.isEmpty {
@@ -575,7 +545,8 @@ private struct SidebarView: View {
           Text("Profiles")
           Spacer()
           Button(action: onNewProfile) {
-            Image(systemName: "plus")
+            Label("New profile", systemImage: "plus")
+              .labelStyle(.iconOnly)
               .font(.caption.weight(.semibold))
           }
           .buttonStyle(.plain)
@@ -585,7 +556,8 @@ private struct SidebarView: View {
           .keyboardShortcut("n", modifiers: [.command])
 
           Button(action: onSaveCurrentMix) {
-            Image(systemName: "square.and.arrow.down.on.square")
+            Label("Save current mix", systemImage: "square.and.arrow.down.on.square")
+              .labelStyle(.iconOnly)
               .font(.caption.weight(.semibold))
           }
           .buttonStyle(.plain)
@@ -595,6 +567,7 @@ private struct SidebarView: View {
           .accessibilityHint("Saves the apps you've adjusted as a new profile.")
           .keyboardShortcut("s", modifiers: [.command, .shift])
         }
+        .padding(.trailing, 6)
       }
     }
     .listStyle(.sidebar)
@@ -629,27 +602,18 @@ private struct SidebarView: View {
   }
 }
 
-private struct SourceFilterRow: View {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+private struct SidebarLabel: View {
   @Environment(\.wavesTheme) private var theme
-  let filter: SourceFilter
-  let countText: String
-  var isLive: Bool = false
+  let title: String
+  let systemImage: String
 
   var body: some View {
     Label {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(filter.title)
-          .lineLimit(1)
-        Text(countText)
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
+      Text(title).lineLimit(1)
     } icon: {
-      Image(systemName: filter.systemImage)
-        .foregroundStyle(theme.accentOrSecondary(filter == .frontmost))
-        .symbolEffect(.variableColor.iterative, isActive: isLive && !reduceMotion)
+      Image(systemName: systemImage)
+        .foregroundStyle(theme.accent)
+        .accessibilityHidden(true)
     }
   }
 }
@@ -659,32 +623,21 @@ private struct ProfileSidebarRow: View {
   let profile: Profile
 
   var body: some View {
-    Label {
-      VStack(alignment: .leading, spacing: 1) {
-        Text(profile.name)
-          .lineLimit(1)
-        Text(subtitle)
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-      }
-    } icon: {
-      Image(systemName: profile.carriesLevels ? "slider.horizontal.below.square.filled.and.square" : "square.grid.2x2")
-        .foregroundStyle(.secondary)
-    }
+    SidebarLabel(
+      title: profile.name,
+      systemImage: profile.carriesLevels
+        ? "slider.horizontal.below.square.filled.and.square" : "square.grid.2x2"
+    )
+    .help("\(profile.name): \(detail)")
+    .accessibilityValue(detail)
   }
 
-  private var subtitle: String {
+  private var detail: String {
     let count = profile.entries.count
-    let noun = count == 1 ? "app" : "apps"
-    var text = "\(count) \(noun)"
-    if let saved = profile.savedContentsPhrase {
-      text += " · \(saved)"
-    }
-    if store.preferences.defaultProfileID == profile.id {
-      text += " · startup"
-    }
-    return text
+    var parts = ["\(count) \(count == 1 ? "app" : "apps")"]
+    if let saved = profile.savedContentsPhrase { parts.append("saved \(saved)") }
+    if store.preferences.defaultProfileID == profile.id { parts.append("applied at startup") }
+    return parts.joined(separator: ", ")
   }
 }
 
@@ -692,6 +645,7 @@ private struct SourceListView: View {
   @Environment(AppStore.self) private var store
   @Environment(\.openSettings) private var openSettings
   @Environment(\.wavesTheme) private var theme
+  @Environment(\.colorSchemeContrast) private var contrast
   @State private var selectedAppID: AudioApp.ID?
   let scope: MixerScope
   let apps: [AudioApp]
@@ -718,26 +672,27 @@ private struct SourceListView: View {
     VStack(alignment: .leading, spacing: 0) {
       if let profile {
         ProfileHeaderView(profile: profile, visibleCount: apps.count, isSearching: isSearching, onEdit: { onEditProfile(profile) })
-      } else {
-        OutputSummaryView(scope: scope, visibleCount: apps.count, isSearching: isSearching)
       }
 
       // The live "mixed waves" band: every playing app as a thin component
-      // wave summing into the bright mixed wave, on a solid content surface
-      // beneath the header.
-      HeaderWaveform(height: 48)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 7)
-        .frame(maxWidth: .infinity)
-        .background(theme.contentFill)
-        .overlay(Divider(), alignment: .bottom)
+      // wave summing into the bright mixed wave.
+      HeaderWaveform(height: 62)
+        .padding(.vertical, 6)
+        .background(Color.black.opacity(theme.colorScheme == .dark ? 0.22 : 0.025))
+        .overlay(alignment: .top) { hairline }
+        .overlay(alignment: .bottom) { hairline }
 
-      if !unroutableApps.isEmpty {
+      // A warm start shows the last session's health, which is not news yet.
+      if !store.isWarmingUp {
+        RouteHealthNotice()
+      }
+
+      // One such app says so on its own row; several get one action for all.
+      if unroutableApps.count > 1 {
         UnroutableAppsBanner(apps: unroutableApps) {
           store.excludeUnroutableApps(unroutableApps)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 10)
+        .overlay(alignment: .bottom) { hairline }
       }
 
       // Suppress the empty state during the first scan so the window never
@@ -794,30 +749,36 @@ private struct SourceListView: View {
       } else {
         List(selection: $selectedAppID) {
           ForEach(Array(apps.enumerated()), id: \.element.id) { index, app in
-            MixerRowView(app: app)
-              .listRowInsets(EdgeInsets(top: 2, leading: 18, bottom: 2, trailing: 18))
-              .listRowBackground(selectedAppID == app.id ? theme.selectionFill : Color.clear)
-              .tag(app.id)
-              // Drag-and-drop reordering (.onMove below) has no VoiceOver
-              // equivalent on its own — these actions are the accessible path
-              // to the same store.reorderApps the drag handle uses. Only
-              // offered when the list is actually reorderable (Running scope,
-              // no active search) and there's somewhere to move to, mirroring
-              // .moveDisabled's gating below.
-              .accessibilityActions {
-                if isReorderable {
-                  if index > 0 {
-                    Button("Move Up") {
-                      store.reorderApps(from: IndexSet(integer: index), to: index - 1)
-                    }
+            MixerRowView(
+              app: app,
+              isSelected: selectedAppID == app.id,
+              // No hairline against a highlighted neighbour.
+              showsSeparator: index + 1 >= apps.count || apps[index + 1].id != selectedAppID
+            )
+            .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .tag(app.id)
+            // Drag-and-drop reordering (.onMove below) has no VoiceOver
+            // equivalent on its own — these actions are the accessible path
+            // to the same store.reorderApps the drag handle uses. Only
+            // offered when the list is actually reorderable (Running scope,
+            // no active search) and there's somewhere to move to, mirroring
+            // .moveDisabled's gating below.
+            .accessibilityActions {
+              if isReorderable {
+                if index > 0 {
+                  Button("Move Up") {
+                    store.reorderApps(from: IndexSet(integer: index), to: index - 1)
                   }
-                  if index < apps.count - 1 {
-                    Button("Move Down") {
-                      store.reorderApps(from: IndexSet(integer: index), to: index + 2)
-                    }
+                }
+                if index < apps.count - 1 {
+                  Button("Move Down") {
+                    store.reorderApps(from: IndexSet(integer: index), to: index + 2)
                   }
                 }
               }
+            }
           }
           .onMove { source, destination in
             // Only reorder against the full unfiltered list; a search shows a
@@ -830,7 +791,8 @@ private struct SourceListView: View {
           }
           .moveDisabled(!isReorderable)
         }
-        .listStyle(.inset)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
         .wavesSoftScrollEdge()
         // Keyboard operation: arrow keys move the selection (List), and these
         // keys act on the selected row so the mixer is fully drivable without a
@@ -865,11 +827,14 @@ private struct SourceListView: View {
         }
       }
 
-      DiagnosticsPanel()
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
     }
-    .background(WavesBackground())
+    .background(Color(nsColor: .textBackgroundColor))
+  }
+
+  private var hairline: some View {
+    Rectangle()
+      .fill(theme.hairline(increasedContrast: contrast == .increased))
+      .frame(height: 1)
   }
 
   /// Apps in the current scope that do not expose a manageable audio stream (see
@@ -942,12 +907,13 @@ struct MixerKeyboardCommandsModifier: ViewModifier {
 
   static let accessibilityHint =
     "Use arrow keys to select an app. On the selected app, press Space or M to mute, "
-    + "equals or minus to adjust volume, B to cycle boost, P to pin, E for equalizer, "
+    + "equals or minus to adjust volume, S to hear only that app, B to cycle boost, "
+    + "P to pin, E for equalizer, "
     + "O to change output, or R to recover all managed routes when recovery has stopped."
 
   static let help =
     "Select an app with the arrow keys, then: Space or M mute, = / - volume, "
-    + "B boost, P pin, E equalizer, O output, R recover all managed routes."
+    + "S solo, B boost, P pin, E equalizer, O output, R recover all managed routes."
 
   func body(content: Content) -> some View {
     content
@@ -959,6 +925,7 @@ struct MixerKeyboardCommandsModifier: ViewModifier {
         case "-": handleKey(.decreaseVolume)
         case "b": handleKey(.cycleBoost)
         case "p": handleKey(.togglePin)
+        case "s": toggleSolo()
         case "e": openEqualizer()
         case "o": cycleOutputDevice()
         case "r": recoverRoutes()
@@ -989,6 +956,14 @@ struct MixerKeyboardCommandsModifier: ViewModifier {
     case .togglePin:
       store.togglePinned(app)
     }
+    return .handled
+  }
+
+  private func toggleSolo() -> KeyPress.Result {
+    guard let app = selectedApp, !store.isExcluded(app),
+      MixerRouteControlPolicy(app: app).allowsAudioControl
+    else { return .ignored }
+    store.toggleSolo(for: app)
     return .handled
   }
 
@@ -1068,115 +1043,55 @@ enum MixerKeyboardCommand: Equatable, Sendable {
   }
 }
 
-/// One combined notice for apps that do not expose a manageable Core Audio
-/// stream (see `AudioApp.hasNoAudioCapability`), replacing the same explanatory
-/// paragraph repeated verbatim on every such row. Neutral in tone: these apps
-/// are working as expected (menu-bar utilities, CLI tools), not broken, so this
-/// isn't styled as an error/warning.
-struct UnroutableAppsBanner: View {
+/// Excludes every app without a manageable audio stream (see
+/// `AudioApp.hasNoAudioCapability`) at once. Neutral in tone: these apps
+/// (menu-bar utilities, command-line tools) are not broken.
+private struct UnroutableAppsBanner: View {
   let apps: [AudioApp]
   let onExcludeAll: () -> Void
-  // Excluding one app stays immediate. Excluding several at once asks first,
-  // naming how many.
   @State private var isConfirmingExcludeAll = false
 
   var body: some View {
-    HStack(alignment: .top, spacing: 10) {
-      Image(systemName: "info.circle")
+    HStack(spacing: 10) {
+      Text("\(apps.count) apps have no audio stream that Waves can control.")
+        .font(.callout)
         .foregroundStyle(.secondary)
-
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title)
-          .font(.caption.weight(.medium))
-        Text(detail)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-
       Spacer(minLength: 10)
-
-      Button(apps.count == 1 ? "Exclude" : "Exclude All\u{2026}", action: requestExclusion)
-        .buttonStyle(.bordered)
+      Button("Exclude All\u{2026}") { isConfirmingExcludeAll = true }
         .controlSize(.small)
     }
-    .padding(10)
-    .wavesCard()
-    .accessibilityElement(children: .combine)
+    .padding(.horizontal, 20)
+    .padding(.vertical, 8)
     .confirmationDialog(
-      Self.confirmationTitle(count: apps.count),
+      "Exclude \(apps.count) apps from Waves?",
       isPresented: $isConfirmingExcludeAll,
       titleVisibility: .visible
     ) {
-      Button(Self.confirmationButton(count: apps.count)) { onExcludeAll() }
+      Button("Exclude \(apps.count) Apps") { onExcludeAll() }
       Button("Cancel", role: .cancel) {}
     } message: {
-      Text(Self.confirmationMessage)
+      Text("To undo, choose Manage with Waves from an app's row.")
     }
-  }
-
-  static func confirmationTitle(count: Int) -> String {
-    "Exclude \(count) apps from Waves?"
-  }
-
-  static func confirmationButton(count: Int) -> String {
-    "Exclude \(count) Apps"
-  }
-
-  static let confirmationMessage =
-    "Waves stops trying to manage them and this notice goes away. To undo, choose Manage with Waves from an app's menu."
-
-  /// Whether the button acts at once or asks first.
-  static func asksBeforeExcluding(count: Int) -> Bool { count > 1 }
-
-  private func requestExclusion() {
-    if Self.asksBeforeExcluding(count: apps.count) {
-      isConfirmingExcludeAll = true
-    } else {
-      onExcludeAll()
-    }
-  }
-
-  private var title: String {
-    apps.count == 1
-      ? "\(apps[0].displayName) has no manageable audio stream"
-      : "\(apps.count) apps have no manageable audio stream"
-  }
-
-  private var detail: String {
-    if apps.count == 1 {
-      return "Waves cannot create a managed route for it. Exclude it to stop this notice."
-    }
-    let names = apps.map(\.displayName).joined(separator: ", ")
-    return "Waves cannot create managed routes for: \(names). Exclude them to stop this notice."
   }
 }
 
 private struct ProfileHeaderView: View {
   @Environment(AppStore.self) private var store
-  @Environment(\.wavesTheme) private var theme
   let profile: Profile
   let visibleCount: Int
-  // True when a search is active. Search spans all visible apps regardless of
-  // scope, so "N of M running" would count cross-scope matches against this
-  // profile's membership; use a neutral "result(s)" noun instead (matching
-  // OutputSummaryView).
+  // Search spans all visible apps regardless of scope, so "N of M running"
+  // would count other apps against this profile's membership.
   let isSearching: Bool
   let onEdit: () -> Void
 
   var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: profile.carriesLevels ? "slider.horizontal.below.square.filled.and.square" : "square.grid.2x2")
-        .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(theme.accent)
-        .frame(width: 30, height: 30)
-        .background(theme.selectionFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
+    HStack(spacing: 10) {
       VStack(alignment: .leading, spacing: 1) {
         Text(profile.name)
-          .font(.headline.weight(.semibold))
+          .font(.headline)
           .lineLimit(1)
         Text(subtitle)
-          .font(.caption)
+          .font(.subheadline)
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
@@ -1186,28 +1101,15 @@ private struct ProfileHeaderView: View {
       Spacer(minLength: 12)
 
       if profile.carriesLevels {
-        Button {
-          store.applyProfile(profile)
-        } label: {
-          Label("Apply Levels", systemImage: "checkmark.circle")
-        }
-        .wavesGlassProminentButton()
-        .controlSize(.small)
-        .help("Set every app in this profile to its saved \(profile.savedContentsPhrase ?? "levels").")
+        Button("Apply Levels") { store.applyProfile(profile) }
+          .wavesGlassProminentButton()
+          .help("Set every app in this profile to its saved \(profile.savedContentsPhrase ?? "levels").")
       }
-
-      Button {
-        onEdit()
-      } label: {
-        Label("Edit", systemImage: "slider.horizontal.3")
-      }
-      .buttonStyle(.bordered)
-      .controlSize(.small)
+      Button("Edit", action: onEdit)
     }
-    .padding(.horizontal, 18)
-    .padding(.vertical, 12)
-    .background(theme.subtleFill)
-    .overlay(Divider(), alignment: .bottom)
+    .controlSize(.small)
+    .padding(.horizontal, 20)
+    .padding(.vertical, 8)
   }
 
   private var subtitle: String {
@@ -1215,366 +1117,209 @@ private struct ProfileHeaderView: View {
       return "\(visibleCount) \(visibleCount == 1 ? "result" : "results")"
     }
     let running = "\(visibleCount) of \(profile.entries.count) running"
-    return profile.savedContentsPhrase.map { "\(running) · saved \($0)" } ?? "\(running) · group"
+    return profile.savedContentsPhrase.map { "\(running), saved \($0)" } ?? running
   }
 }
 
-private struct OutputSummaryView: View {
+/// The window's title: which output everything plays to, and a way to change it.
+private struct OutputDeviceMenu: View {
   @Environment(AppStore.self) private var store
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.wavesTheme) private var theme
-  let scope: MixerScope
-  let visibleCount: Int
-  // True when a search is active. Search spans all visible apps regardless of
-  // scope, so the count is labeled with a neutral "result(s)" noun instead of
-  // the scope noun, which would otherwise contradict the rows actually shown.
-  let isSearching: Bool
-
-  private var countDetail: String {
-    if isSearching {
-      let noun = visibleCount == 1 ? "result" : "results"
-      return "\(visibleCount) \(noun)"
-    }
-    if case .source(let filter) = scope {
-      return filter.detail(count: visibleCount)
-    }
-    return "\(visibleCount) apps"
-  }
 
   var body: some View {
-    HStack(spacing: 12) {
-      Image(systemName: "hifispeaker.2.fill")
-        .font(.system(size: 16, weight: .semibold))
-        .foregroundStyle(.secondary)
-        .frame(width: 30, height: 30)
-        .background(.tertiary.opacity(0.22), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-      VStack(alignment: .leading, spacing: 1) {
-        Text(store.currentDeviceName)
-          .font(.headline.weight(.semibold))
-          .lineLimit(1)
-
-        HStack(spacing: 8) {
-          Text(countDetail)
+    Menu {
+      Picker("Output device", selection: selection) {
+        ForEach(devices) { device in
+          Label(device.name, systemImage: symbol(for: device.kind)).tag(device.id)
+        }
+      }
+      .pickerStyle(.inline)
+      .labelsHidden()
+    } label: {
+      HStack(spacing: 7) {
+        if let current = store.session.currentDevice {
+          Image(systemName: symbol(for: current.kind))
             .foregroundStyle(.secondary)
+            .accessibilityHidden(true)
+        }
+        Text(store.currentDeviceName)
+          .font(.headline)
+          .lineLimit(1)
+        Image(systemName: "chevron.up.chevron.down")
+          .imageScale(.small)
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+      }
+      .padding(.horizontal, 6)
+      .contentShape(Rectangle())
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .help("Choose the output device")
+    .accessibilityLabel("Output device")
+    .accessibilityValue(store.currentDeviceName)
+  }
 
-          if let liveSummary {
-            Label(liveSummary, systemImage: "waveform")
-              // Drop to primary text under Increase Contrast so the cyan never
-              // fails contrast on the .bar header.
-              .foregroundStyle(contrast == .increased ? Color.primary : theme.accent)
-              // The accent "playing" signal survives truncation over the static count.
-              .layoutPriority(1)
+  /// The current device is listed even before the device scan has returned it.
+  private var devices: [AudioDevice] {
+    guard let current = store.session.currentDevice,
+      !store.availableDevices.contains(where: { $0.id == current.id })
+    else { return store.availableDevices }
+    return [current] + store.availableDevices
+  }
+
+  private var selection: Binding<String> {
+    Binding(
+      get: { store.currentDeviceID ?? "" },
+      set: { id in
+        if let device = devices.first(where: { $0.id == id }) {
+          store.selectOutputDevice(device)
+        }
+      }
+    )
+  }
+
+  private func symbol(for kind: DeviceKind) -> String {
+    switch kind {
+    case .builtInOutput: "laptopcomputer"
+    case .bluetooth: "headphones"
+    case .display: "display"
+    case .virtual, .aggregate, .unknown: "hifispeaker"
+    }
+  }
+}
+
+/// Nothing while routes are healthy. Otherwise what is wrong, the diagnostic
+/// checks behind it, and recovery.
+private struct RouteHealthNotice: View {
+  @Environment(AppStore.self) private var store
+  @Environment(\.wavesTheme) private var theme
+  @State private var isShowingDetails = false
+
+  var body: some View {
+    let status = store.session.backendStatus
+    let exhausted = store.session.apps.contains {
+      $0.routeHealthContext == .geometryRecoveryExhausted
+    }
+    if !status.isRouteRecoveryHealthy || exhausted {
+      HStack(spacing: 10) {
+        Image(systemName: "exclamationmark.triangle.fill")
+          .foregroundStyle(theme.warning)
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 1) {
+          Text("Some audio needs attention")
+            .font(.callout.weight(.semibold))
+          if let detail = status.lastError {
+            Text(detail)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .lineLimit(2)
+              .help(detail)
           }
         }
-        .font(.caption)
-        .lineLimit(1)
+        Spacer(minLength: 10)
+        Button("Details") { isShowingDetails.toggle() }
+          .popover(isPresented: $isShowingDetails, arrowEdge: .bottom) {
+            DiagnosticsDetails()
+          }
+        Button(MixerRowAccessibility.recoveryVisibleLabel) { store.recoverRoutes() }
+          .disabled(store.isRecovering)
+          .help(MixerRowAccessibility.recoveryHelp)
+          .accessibilityLabel("Recover all managed Waves routes")
+          .accessibilityHint(MixerRowAccessibility.recoveryHint)
       }
-
-      Spacer(minLength: 12)
-
-      RouteHealthBadge()
+      .controlSize(.small)
+      .padding(.horizontal, 20)
+      .padding(.vertical, 8)
+      .background(theme.warning.opacity(0.08))
     }
-    .padding(.horizontal, 18)
-    .padding(.vertical, 12)
-    .background(theme.subtleFill)
-    .overlay(Divider(), alignment: .bottom)
-  }
-
-  private var liveSummary: String? {
-    // "…playing" is a present-tense claim, so use the real signal (no linger) —
-    // it disappears the moment audio stops, matching the fading ribbon, rather
-    // than naming a silent app for the linger window.
-    let live = store.actuallyLiveApps
-    let names = live.prefix(3).map(\.displayName)
-    guard !names.isEmpty else { return nil }
-
-    let joined = names.joined(separator: ", ")
-    let overflow = live.count - names.count
-    return overflow > 0 ? "\(joined) +\(overflow) playing" : "\(joined) playing"
   }
 }
 
-struct RouteHealthBadgeSemantics: Equatable, Sendable {
-  enum Interaction: Equatable, Sendable {
-    case statusOnly
-    case recoverAllRoutes
-  }
-
-  let interaction: Interaction
-  let visibleLabel: String
-  let accessibilityLabel: String
-  let accessibilityValue: String?
-  let help: String
-  let hint: String?
-
-  init(contextual presentation: RouteHealthPresentation) {
-    if presentation.tone == .error {
-      self.init(
-        recoveryStatus: presentation.title,
-        detail: presentation.accessibilityValue
-      )
-    } else {
-      self.init(
-        interaction: .statusOnly,
-        visibleLabel: presentation.title,
-        accessibilityLabel: presentation.accessibilityLabel,
-        accessibilityValue: presentation.accessibilityValue,
-        help: presentation.help,
-        hint: presentation.help
-      )
-    }
-  }
-
-  init(genericTitle: String, isHealthy: Bool) {
-    if isHealthy {
-      self.init(
-        interaction: .statusOnly,
-        visibleLabel: genericTitle,
-        accessibilityLabel: "Routing status: \(genericTitle)",
-        accessibilityValue: nil,
-        help: "Routing status: \(genericTitle)",
-        hint: nil
-      )
-    } else {
-      self.init(recoveryStatus: genericTitle, detail: nil)
-    }
-  }
-
-  private init(recoveryStatus: String, detail: String?) {
-    interaction = .recoverAllRoutes
-    visibleLabel = "Recover All Routes"
-    accessibilityLabel = "Recover all managed Waves routes"
-    accessibilityValue = [recoveryStatus, detail]
-      .compactMap { $0 }
-      .joined(separator: ". ")
-    help = "\(recoveryStatus). Rebuild all managed Waves routes."
-    hint = "Reattaches every active per-app audio route managed by Waves."
-  }
-
-  private init(
-    interaction: Interaction,
-    visibleLabel: String,
-    accessibilityLabel: String,
-    accessibilityValue: String?,
-    help: String,
-    hint: String?
-  ) {
-    self.interaction = interaction
-    self.visibleLabel = visibleLabel
-    self.accessibilityLabel = accessibilityLabel
-    self.accessibilityValue = accessibilityValue
-    self.help = help
-    self.hint = hint
-  }
-}
-
-private struct RouteHealthBadge: View {
+private struct DiagnosticsDetails: View {
   @Environment(AppStore.self) private var store
 
   var body: some View {
-    if let contextualPresentation {
-      let semantics = RouteHealthBadgeSemantics(contextual: contextualPresentation)
-      if semantics.interaction == .recoverAllRoutes {
-        Button {
-          store.recoverRoutes()
-        } label: {
-          contextualBadge(contextualPresentation, label: semantics.visibleLabel)
-        }
-        .buttonStyle(.plain)
-        .disabled(store.isRecovering)
-        .help(Text(semantics.help))
-        .accessibilityLabel(Text(semantics.accessibilityLabel))
-        .accessibilityValue(Text(semantics.accessibilityValue ?? ""))
-        .accessibilityHint(Text(semantics.hint ?? ""))
-      } else {
-        contextualBadge(contextualPresentation, label: semantics.visibleLabel)
-          .help(Text(semantics.help))
-          .accessibilityLabel(Text(semantics.accessibilityLabel))
-          .accessibilityValue(Text(semantics.accessibilityValue ?? ""))
-          .accessibilityHint(Text(semantics.hint ?? ""))
-      }
-      // Healthy: a quiet status chip. Degraded: a button that runs recovery right
-      // from where the problem is reported, instead of dead-ending in a tooltip and
-      // hiding the remedy behind an obscure toolbar glyph.
-    } else if isHealthy {
-      let semantics = RouteHealthBadgeSemantics(genericTitle: title, isHealthy: true)
-      badge(label: semantics.visibleLabel)
-        .help(Text(semantics.help))
-        .accessibilityLabel(Text(semantics.accessibilityLabel))
-    } else {
-      let semantics = RouteHealthBadgeSemantics(genericTitle: title, isHealthy: false)
-      Button {
-        store.recoverRoutes()
-      } label: {
-        badge(label: semantics.visibleLabel)
-      }
-      .buttonStyle(.plain)
-      .disabled(store.isRecovering)
-      .help(Text(semantics.help))
-      .accessibilityLabel(Text(semantics.accessibilityLabel))
-      .accessibilityValue(Text(semantics.accessibilityValue ?? ""))
-      .accessibilityHint(Text(semantics.hint ?? ""))
-    }
-  }
-
-  private var contextualPresentation: RouteHealthPresentation? {
-    let priority: [RouteHealthContext] = [
-      .geometryRecoveryExhausted,
-      .geometryRecoveryInProgress,
-      .waveLinkBridge,
-      .unattributableRouterFallback,
-      .verifiedRouterOwnership,
-      .routerMixedOutput,
-    ]
-    for context in priority {
-      if let app = store.session.apps.first(where: { $0.routeHealthContext == context }) {
-        return RouteHealthPresentation(app: app)
-      }
-    }
-    return nil
-  }
-
-  private func contextualBadge(
-    _ presentation: RouteHealthPresentation,
-    label: String
-  ) -> some View {
-    Label(label, systemImage: presentation.symbolName)
-      .font(.caption.weight(.medium))
-      .foregroundStyle(contextualColor(presentation.tone))
-      .padding(.horizontal, 8)
-      .padding(.vertical, 4)
-      .background(contextualColor(presentation.tone).opacity(0.12), in: Capsule())
-  }
-
-  private func contextualColor(_ tone: RouteHealthPresentation.Tone) -> Color {
-    switch tone {
-    case .active: WavesDesign.accent
-    case .success: WavesDesign.success
-    case .neutral: .secondary
-    case .warning: WavesDesign.warning
-    case .error: WavesDesign.error
-    }
-  }
-
-  private func badge(label: String) -> some View {
-    Label(label, systemImage: systemImage)
-      .font(.caption.weight(.medium))
-      .foregroundStyle(color)
-      .padding(.horizontal, 8)
-      .padding(.vertical, 4)
-      .background(color.opacity(0.12), in: Capsule())
-  }
-
-  private var isHealthy: Bool { store.session.backendStatus.isRouteRecoveryHealthy }
-
-  private var title: String {
-    if isHealthy { return "Ready" }
-    if store.session.backendStatus.lastError != nil { return "Needs attention" }
-    return "Limited"
-  }
-
-  private var systemImage: String {
-    if isHealthy { return "checkmark.circle.fill" }
-    if store.session.backendStatus.lastError != nil { return "exclamationmark.triangle.fill" }
-    return "exclamationmark.circle"
-  }
-
-  private var color: Color {
-    if isHealthy { return WavesDesign.success }
-    if store.session.backendStatus.lastError != nil { return WavesDesign.error }
-    return .secondary
-  }
-}
-
-private struct DiagnosticsPanel: View {
-  @Environment(AppStore.self) private var store
-  @State private var expanded = false
-
-  // Caps how tall the expanded checklist can grow. Without this, expanding
-  // the DisclosureGroup in a long checklist (several failing checks, each
-  // with a two-line description) could ask this VStack's List sibling above
-  // it to shrink toward zero/negative height in the same animated layout
-  // pass — a List (NSTableView-backed) squeezed that hard during a SwiftUI
-  // animation reliably blanks the entire window content, sidebar included,
-  // not just this panel (reproduced: clicking the disclosure with several
-  // checks present collapses the whole NavigationSplitView to nothing, with
-  // no crash/exception logged — a pure AppKit/SwiftUI layout corruption, not
-  // a Swift-level bug). Scrolling past this cap instead of growing forever
-  // keeps the panel's worst-case height bounded and predictable, mirroring
-  // the same height-capped-scroller pattern already used for the menu bar's
-  // app sections (MenuBarMixerView.sectionsScroller).
-  private static let maxExpandedHeight: CGFloat = 220
-
-  var body: some View {
-    DisclosureGroup(isExpanded: $expanded) {
-      if let diagnostics = store.diagnostics {
-        ScrollView {
-          VStack(alignment: .leading, spacing: 10) {
-            Text(diagnostics.summary)
-              .font(.caption)
-              .foregroundStyle(.secondary)
-
-            ForEach(diagnostics.checks) { check in
-              VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
-                  // Shape-differentiated glyph per status so color-blind sighted
-                  // users can distinguish pass/warn/fail/info by shape, not hue
-                  // alone. Still hidden from VoiceOver; the combined label below
-                  // carries the status word.
-                  Image(systemName: check.status.symbolName)
-                    .font(.caption)
-                    .foregroundStyle(check.status.color)
-                    .accessibilityHidden(true)
-                  Text(check.title)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(check.status.statusWord): \(check.title)")
-
-                Text(check.detail)
-                  .font(.caption)
-                  .foregroundStyle(.secondary)
-                  .padding(.leading, 15)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 10) {
+        if let diagnostics = store.diagnostics {
+          Text(diagnostics.summary)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+          ForEach(diagnostics.checks) { check in
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 8) {
+                // A different shape per status, so it does not rely on hue.
+                Image(systemName: check.status.symbolName)
+                  .foregroundStyle(check.status.color)
+                  .accessibilityHidden(true)
+                Text(check.title)
               }
+              .accessibilityElement(children: .combine)
+              .accessibilityLabel("\(check.status.statusWord): \(check.title)")
+              Text(check.detail)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 22)
             }
           }
-          .padding(.top, 10)
-        }
-        .frame(maxHeight: Self.maxExpandedHeight)
-      } else {
-        Text("Diagnostics not available yet.")
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .padding(.top, 10)
-      }
-    } label: {
-      HStack(spacing: 8) {
-        Text("Diagnostics")
-          .font(.callout.weight(.semibold))
-        // A collapsed panel gives no reason to open it; surface a colored count
-        // when a check needs attention so a problem is discoverable at a glance.
-        if let attention = attentionSummary {
-          Text(attention.text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(attention.color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 1)
-            .background(attention.color.opacity(0.14), in: Capsule())
-            .accessibilityLabel(attention.accessibility)
+        } else {
+          Text("Diagnostics not available yet.")
+            .foregroundStyle(.secondary)
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(14)
+    }
+    .frame(width: 340, height: 260)
+  }
+}
+
+/// The app-wide render cadence stays on while any Waves window is visible, such
+/// as the menu bar panel over a closed mixer. This also stops this window's
+/// own animation clocks while this window is closed, minimized or covered.
+private struct OwnWindowCadence: ViewModifier {
+  @Environment(\.renderCadence) private var cadence
+  // Visible until AppKit says otherwise.
+  @State private var isWindowVisible = true
+
+  func body(content: Content) -> some View {
+    content
+      .environment(\.renderCadence, isWindowVisible ? cadence : .paused)
+      .background(WindowVisibilityReader { isWindowVisible = $0 })
+  }
+}
+
+private struct WindowVisibilityReader: NSViewRepresentable {
+  let onChange: (Bool) -> Void
+
+  func makeNSView(context _: Context) -> Reader { Reader() }
+
+  func updateNSView(_ reader: Reader, context _: Context) { reader.onChange = onChange }
+
+  final class Reader: NSView {
+    var onChange: (Bool) -> Void = { _ in }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      let center = NotificationCenter.default
+      center.removeObserver(self)
+      guard let window else { return }
+      center.addObserver(
+        self, selector: #selector(occlusionChanged),
+        name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+
+    @objc private func occlusionChanged() {
+      guard let window else { return }
+      onChange(window.occlusionState.contains(.visible))
     }
   }
+}
 
-  /// A "N issues" pill for the collapsed label when any check failed or warned.
-  private var attentionSummary: (text: String, color: Color, accessibility: String)? {
-    guard let checks = store.diagnostics?.checks else { return nil }
-    let failed = checks.filter { $0.status == .failed }.count
-    let warnings = checks.filter { $0.status == .warning }.count
-    let total = failed + warnings
-    guard total > 0 else { return nil }
-    let noun = total == 1 ? "issue" : "issues"
-    let color: Color = failed > 0 ? WavesDesign.error : WavesDesign.warning
-    return ("\(total) \(noun)", color, "\(total) diagnostics \(noun)")
+extension View {
+  fileprivate func pausesAnimationWhileWindowHidden() -> some View {
+    modifier(OwnWindowCadence())
   }
 }
