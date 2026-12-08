@@ -1183,3 +1183,16 @@ private final class CaptureProbeCounter: @unchecked Sendable {
   #expect(missingTap.tapStreamOffset == 0)
   #expect(missingTap.enabledStreamRange == nil)
 }
+
+@Test func aDeniedUserIsToldWhereToAllowWavesAndAnUnaskedOneIsLeftToTheFirstRoute() {
+  // Creating a probe tap succeeds without any grant, so only TCC can say no.
+  #expect(CaptureAccessPreflight.read() != nil)
+  #expect(CaptureAuthorizationResult.fromAccessPreflight(0) == .authorized)
+  #expect(CaptureAuthorizationResult.fromAccessPreflight(1) == .notGranted)
+  #expect(CaptureAuthorizationResult.fromAccessPreflight(2) == nil)
+
+  let denied = CaptureAuthorizationPresentation(.notGranted)
+  #expect(denied.status == .failed)
+  #expect(denied.detail.contains("Screen & System Audio Recording"))
+  #expect(denied.detail.contains("System Audio Recording Only"))
+}

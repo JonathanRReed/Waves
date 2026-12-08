@@ -46,6 +46,22 @@ enum OutputDeviceInventory {
     return Int(size) / MemoryLayout<AudioObjectID>.size
   }
 
+  /// The 1-based output channels the device plays stereo on, as set in
+  /// Audio MIDI Setup. Empty if it cannot be read.
+  static func preferredStereoChannels(_ deviceID: AudioObjectID) -> [UInt32] {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyPreferredChannelsForStereo,
+      mScope: kAudioObjectPropertyScopeOutput,
+      mElement: kAudioObjectPropertyElementMain
+    )
+    var channels: [UInt32] = [0, 0]
+    var size = UInt32(MemoryLayout<UInt32>.size * 2)
+    guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &channels) == noErr,
+      size == UInt32(MemoryLayout<UInt32>.size * 2)
+    else { return [] }
+    return channels
+  }
+
   static func hasOutputStreams(_ deviceID: AudioObjectID) -> Bool {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioDevicePropertyStreams,

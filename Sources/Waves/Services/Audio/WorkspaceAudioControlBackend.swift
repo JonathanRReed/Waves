@@ -162,6 +162,8 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
   /// folding a brand-new helper into a tap by one tick.
   var audibleCache: (index: AudibleProcessIndex, at: Date)?
   let audibleCacheTTL: TimeInterval = 0.3
+  /// The processes running output at the previous `outputActivityDidChange`.
+  private var outputActivityPIDs: Set<pid_t> = []
 
   var perAppAudioController: PerAppAudioController
   var waveLinkCompatibilityEnabled: Bool
@@ -1740,7 +1742,7 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     try ensureRouteWorkCurrent(generationContext, repairContext)
     logger.error("Giving up on managed route for \(app.displayName) after \(maxRetries) attempts: \(lastError?.localizedDescription ?? "unknown error")")
     throw BackendError.managedRouteUnavailable(
-      "Waves couldn't take over audio for \(app.displayName). If this keeps happening, check that audio capture is allowed in System Settings › Privacy & Security."
+      "Waves couldn't take over audio for \(app.displayName). If this keeps happening, check that Waves is allowed in System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only."
     )
   }
 
@@ -1886,7 +1888,8 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
         managedAudioEqualizerSettings: managedAudioEqualizerSettings,
         adaptiveGainDB: adaptiveGainDBByAppID[app.logicalID] ?? 0,
         audioFormatPlan: audioFormatPlan,
-        subDeviceInputStreamCount: subDeviceInputStreamCount
+        subDeviceInputStreamCount: subDeviceInputStreamCount,
+        outputStereoChannels: preferredStereoChannels(forDeviceUID: outputDeviceUID)
       )
       controller.ownerProcessLifetime = app.runtimeIdentity?.lifetime
 
@@ -2127,10 +2130,18 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
   /// change on `outputActivityEvents`. Discovery still owns everything else,
   /// so rows it explains (a route error, a router conflict, a held app) and
   /// managed rows keep their state; only their output flag moves.
-  func outputActivityDidChange() {
+  ///
+  /// A process that starts output may be a managed app's new helper (a
+  /// browser's audio service restarting, an Electron app's new renderer).
+  /// Its tap does not cover it, so it plays at full level until route
+  /// maintenance rebuilds the route; that maintenance runs now rather than
+  /// on its next periodic pass.
+  func outputActivityDidChange() async {
     guard isStarted, !isShuttingDown else { return }
     let audible = audibleProcessIndexProvider?() ?? getAudibleProcesses()
     audibleCache = (audible, Date())
+    let startedOutput = !audible.pids.isSubset(of: outputActivityPIDs)
+    outputActivityPIDs = audible.pids
     let parentPaths = AppRuntimeDiscovery.canonicalPaths(audible.parentBundlePaths)
     var changed = false
     for index in snapshot.apps.indices {
@@ -2159,9 +2170,13 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       snapshot.apps[index] = next
       changed = true
     }
-    guard changed else { return }
-    snapshot.updatedAt = .now
-    outputActivityContinuation.yield()
+    if changed {
+      snapshot.updatedAt = .now
+      outputActivityContinuation.yield()
+    }
+    if startedOutput, !controllers.isEmpty {
+      await performRouteMaintenance(now: Self.monotonicRouteTime())
+    }
   }
 
   /// Unmanaged apps get no tap, so a `.live` row reports silence. Managed

@@ -190,11 +190,16 @@ extension WorkspaceAudioControlBackend {
     return false
   }
 
-  /// Probes audio-capture authorization by creating and immediately destroying
-  /// a private global process tap. This codebase has no authoritative
-  /// denial-only OSStatus, so every nonzero native status remains `.probeFailed`.
+  /// Reads audio-capture authorization from TCC when it has a decision.
+  /// Creating a tap does not consult TCC (it succeeds for a process that was
+  /// never granted access), so a tap alone cannot show a denial.
   ///
-  /// An `.authorized` verdict is sticky unless `force` is set. The probe is a
+  /// While the user has not been asked, falls back to creating and
+  /// immediately destroying a private global process tap, so setup can go on
+  /// to the first route, whose start is what asks. Every nonzero native status
+  /// from that probe remains `.probeFailed`.
+  ///
+  /// A tap-probe `.authorized` verdict is sticky unless `force` is set. The probe is a
   /// *system-wide* tap: coreaudiod has to attach it to every process that is
   /// rendering and detach it again, which every other audio client on the
   /// machine observes as a tap-list change. Repeating that on the 8-second
@@ -213,12 +218,20 @@ extension WorkspaceAudioControlBackend {
       return captureAuthorization
     }
 
-    if captureAuthorization == .authorized, !force {
+    if let captureAuthorizationProbe {
+      if captureAuthorization == .authorized, !force { return captureAuthorization }
+      captureAuthorization = captureAuthorizationProbe()
       return captureAuthorization
     }
 
-    if let captureAuthorizationProbe {
-      captureAuthorization = captureAuthorizationProbe()
+    if let answer = CaptureAccessPreflight.read(),
+      let decided = CaptureAuthorizationResult.fromAccessPreflight(answer)
+    {
+      captureAuthorization = decided
+      return captureAuthorization
+    }
+
+    if captureAuthorization == .authorized, !force {
       return captureAuthorization
     }
 
@@ -303,7 +316,7 @@ struct CaptureAuthorizationPresentation: Hashable, Sendable {
       backendErrorDetail = nil
     case .notGranted:
       status = .failed
-      detail = "Audio capture is not granted, so per-app controls cannot take effect. Allow Waves to record audio in System Settings › Privacy & Security › Microphone, then refresh."
+      detail = "Audio capture is not granted, so per-app controls cannot take effect. Allow Waves in System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only, then refresh."
       backendErrorDetail = detail
     case .undetermined:
       status = .warning
@@ -318,5 +331,23 @@ struct CaptureAuthorizationPresentation: Hashable, Sendable {
       detail = "Waves could not verify audio capture authorization (OSStatus: \(nativeStatus)). Refresh to retry; if it persists, restart Waves and check the current output device."
       backendErrorDetail = detail
     }
+  }
+}
+
+/// TCC's own audio-capture answer, through the private `TCCAccessPreflight`
+/// (looked up at runtime, so its absence only loses the answer). It does not
+/// prompt.
+enum CaptureAccessPreflight {
+  private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
+
+  nonisolated(unsafe) private static let preflight: Preflight? = {
+    guard let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_LAZY),
+      let symbol = dlsym(tcc, "TCCAccessPreflight")
+    else { return nil }
+    return unsafeBitCast(symbol, to: Preflight.self)
+  }()
+
+  static func read() -> Int32? {
+    preflight?("kTCCServiceAudioCapture" as CFString, nil)
   }
 }

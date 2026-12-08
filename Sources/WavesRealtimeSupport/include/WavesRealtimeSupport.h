@@ -1,6 +1,7 @@
 #ifndef WAVES_REALTIME_SUPPORT_H
 #define WAVES_REALTIME_SUPPORT_H
 
+#include <CoreAudio/CoreAudioTypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -50,5 +51,30 @@ uint64_t WavesAtomicTapRenderStateReadRenderTick(const WavesAtomicTapRenderState
 void WavesAtomicTapRenderStateSetInactive(WavesAtomicTapRenderState *state);
 void WavesAtomicTapRenderStateFlagGeometryMismatch(WavesAtomicTapRenderState *state);
 bool WavesAtomicTapRenderStateConsumeGeometryMismatch(WavesAtomicTapRenderState *state);
+
+/// Carries a tap's interleaved Float32 channels to an output device whose
+/// streams are laid out differently (a four-channel interface, a mono
+/// speakerphone). The tap is rendered into the map's own buffer list, which
+/// has the tap's layout, and then written into the device's buffers.
+typedef struct WavesOutputChannelMap WavesOutputChannelMap;
+
+/// Off the realtime thread. `destinationChannels` holds, for each tap
+/// channel, the 0-based channel across all output streams that receives it;
+/// tap channels that share a destination are averaged. NULL when the layout
+/// cannot be mapped or memory is short.
+WavesOutputChannelMap *WavesOutputChannelMapCreate(
+    uint32_t tapChannelCount,
+    const uint32_t *outputChannelsPerStream,
+    uint32_t outputStreamCount,
+    const uint32_t *destinationChannels,
+    uint32_t frameCapacity);
+void WavesOutputChannelMapDestroy(WavesOutputChannelMap *map);
+/// Realtime. Sizes the map's buffer list to the frames `output` holds and
+/// returns it, or NULL when `output` is not the layout the map was made for
+/// or holds more frames than the map can.
+AudioBufferList *WavesOutputChannelMapPrepare(WavesOutputChannelMap *map, const AudioBufferList *output);
+/// Realtime, after `Prepare` succeeded for `output`: writes the rendered tap
+/// channels into `output` and silences every other channel.
+void WavesOutputChannelMapWrite(const WavesOutputChannelMap *map, AudioBufferList *output);
 
 #endif

@@ -107,6 +107,7 @@ enum AppRuntimeDiscovery {
     let bundleID: String?
     let localizedName: String
     let bundlePath: String?
+    let executablePath: String?
     let activationPolicy: ActivationPolicy
     let isActive: Bool
     let iconTIFFData: Data?
@@ -117,6 +118,7 @@ enum AppRuntimeDiscovery {
       bundleID: String?,
       localizedName: String,
       bundlePath: String?,
+      executablePath: String? = nil,
       activationPolicy: ActivationPolicy,
       isActive: Bool,
       iconTIFFData: Data?,
@@ -126,6 +128,7 @@ enum AppRuntimeDiscovery {
       self.bundleID = bundleID
       self.localizedName = localizedName
       self.bundlePath = bundlePath
+      self.executablePath = executablePath
       self.activationPolicy = activationPolicy
       self.isActive = isActive
       self.iconTIFFData = iconTIFFData
@@ -193,10 +196,12 @@ enum AppRuntimeDiscovery {
       // and PNG-encoding their icons on every 8-second pass was dozens of
       // image encodes a minute that were thrown away unread.
       let bundlePath = app.bundleURL?.path
+      let executablePath = app.executableURL?.path
       let isManageable = AppDiscoveryPolicy.isManageableApp(
         named: localizedName,
         bundleID: app.bundleIdentifier,
-        bundlePath: bundlePath
+        bundlePath: bundlePath,
+        executablePath: executablePath
       )
       // Capture this once. Icon reuse and the emitted application must agree on
       // the exact process lifetime; a second probe could observe a reused PID.
@@ -219,6 +224,7 @@ enum AppRuntimeDiscovery {
           bundleID: app.bundleIdentifier,
           localizedName: localizedName,
           bundlePath: bundlePath,
+          executablePath: executablePath,
           activationPolicy: activationPolicy(for: app.activationPolicy),
           isActive: app.isActive,
           iconTIFFData: iconData,
@@ -297,7 +303,8 @@ enum AppRuntimeDiscovery {
           AppDiscoveryPolicy.isManageableApp(
             named: localizedName,
             bundleID: app.bundleID,
-            bundlePath: app.bundlePath
+            bundlePath: app.bundlePath,
+            executablePath: app.executablePath
           )
         else { return false }
         return true

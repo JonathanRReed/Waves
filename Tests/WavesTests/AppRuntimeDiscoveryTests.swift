@@ -975,3 +975,20 @@ func waveLinkPlaybackRemainsLiveAfterRouteOwnershipChanges(isPlaying: Bool) asyn
   }
   _ = await store.shutdown()
 }
+
+@Test func webKitProcessesNamedAfterTheirHostAreNotMixerRows() {
+  // As Raycast's two web views show up on macOS 27: accessory processes with
+  // no bundle URL and no app around them, named after the host.
+  let webContent =
+    "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"
+  let applications = [(1017, "Raycast Main"), (85954, "com.raycast.macos.Prewarm")].map { pid, name in
+    AppRuntimeDiscovery.CapturedApplication(
+      pid: pid, bundleID: "com.apple.WebKit.WebContent", localizedName: name, bundlePath: nil,
+      executablePath: webContent, activationPolicy: .accessory, isActive: false, iconTIFFData: nil
+    )
+  }
+  let apps = AppRuntimeDiscovery.discoverRunningApps(
+    from: .init(applications: applications), currentBundleID: nil, audiblePIDs: [], audibleParentBundlePaths: []
+  )
+  #expect(apps.isEmpty)
+}

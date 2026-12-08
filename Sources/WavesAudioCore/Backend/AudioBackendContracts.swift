@@ -115,6 +115,16 @@ public enum CaptureAuthorizationResult: Hashable, Sendable {
     guard isPlatformSupported else { return .unsupported }
     return nativeStatus == 0 ? .authorized : .probeFailed(nativeStatus: nativeStatus)
   }
+
+  /// TCC's answer for audio capture: 0 granted, 1 denied. Anything else means
+  /// the user has not been asked yet, which TCC cannot settle; nil.
+  public static func fromAccessPreflight(_ answer: Int32) -> CaptureAuthorizationResult? {
+    switch answer {
+    case 0: .authorized
+    case 1: .notGranted
+    default: nil
+    }
+  }
 }
 
 /// Resolves output-device truth without inventing or carrying forward a current device.
