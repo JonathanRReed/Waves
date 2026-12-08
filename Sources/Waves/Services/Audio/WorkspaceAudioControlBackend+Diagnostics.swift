@@ -340,7 +340,7 @@ struct CaptureAuthorizationPresentation: Hashable, Sendable {
 enum CaptureAccessPreflight {
   private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
 
-  nonisolated(unsafe) private static let preflight: Preflight? = {
+  private static let preflight: Preflight? = {
     guard let tcc = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_LAZY),
       let symbol = dlsym(tcc, "TCCAccessPreflight")
     else { return nil }

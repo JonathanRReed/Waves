@@ -142,10 +142,13 @@ public final class EqualizerDSP {
   public let sampleRate: Double
   public let channelCount: Int
   private let smoothingFrames: Int
-  private var targetCoefficients: [BiquadCoefficients]
-  private var channelCoefficients: [BiquadCoefficients]
-  private var delayStates: [BiquadDelayState]
-  private var remainingFrames: [Int]
+  // Buffers rather than arrays: `process` runs on the realtime thread, where
+  // writing a class's array element costs Swift runtime calls (exclusivity and
+  // uniqueness checks, and a possible copy). Sized once here, freed in deinit.
+  private let targetCoefficients: UnsafeMutablePointer<BiquadCoefficients>
+  private let channelCoefficients: UnsafeMutablePointer<BiquadCoefficients>
+  private let delayStates: UnsafeMutablePointer<BiquadDelayState>
+  private let remainingFrames: UnsafeMutablePointer<Int>
   private var processingSectionCount: Int
   private var targetSectionCount: Int
 
@@ -166,23 +169,33 @@ public final class EqualizerDSP {
     } else {
       self.smoothingFrames = 1
     }
-    self.targetCoefficients = Array(repeating: .identity, count: Self.maximumSections)
-    self.channelCoefficients = Array(
-      repeating: .identity,
-      count: Self.maximumSections * self.channelCount
-    )
-    self.delayStates = Array(
-      repeating: BiquadDelayState(),
-      count: Self.maximumSections * self.channelCount
-    )
-    self.remainingFrames = Array(repeating: 0, count: self.channelCount)
+    let stateCount = Self.maximumSections * self.channelCount
+    self.targetCoefficients = .allocate(capacity: Self.maximumSections)
+    targetCoefficients.initialize(repeating: .identity, count: Self.maximumSections)
+    self.channelCoefficients = .allocate(capacity: stateCount)
+    channelCoefficients.initialize(repeating: .identity, count: stateCount)
+    self.delayStates = .allocate(capacity: stateCount)
+    delayStates.initialize(repeating: BiquadDelayState(), count: stateCount)
+    self.remainingFrames = .allocate(capacity: self.channelCount)
+    remainingFrames.initialize(repeating: 0, count: self.channelCount)
     self.processingSectionCount = 0
     self.targetSectionCount = 0
     configure(settings, smooth: false)
   }
 
+  deinit {
+    targetCoefficients.deallocate()
+    channelCoefficients.deallocate()
+    delayStates.deallocate()
+    remainingFrames.deallocate()
+  }
+
   public var isBypassed: Bool {
-    processingSectionCount == 0 && remainingFrames.allSatisfy { $0 == 0 }
+    processingSectionCount == 0 && !isSmoothing
+  }
+
+  private var isSmoothing: Bool {
+    (0..<channelCount).contains { remainingFrames[$0] != 0 }
   }
 
   public func update(settings: EqualizerSettings) {
@@ -259,9 +272,7 @@ public final class EqualizerDSP {
 
     if smooth {
       processingSectionCount = max(processingSectionCount, targetSectionCount)
-      for channel in remainingFrames.indices {
-        remainingFrames[channel] = smoothingFrames
-      }
+      remainingFrames.update(repeating: smoothingFrames, count: channelCount)
     } else {
       processingSectionCount = targetSectionCount
       for channel in 0..<channelCount {
@@ -312,7 +323,7 @@ public final class EqualizerDSP {
       }
     }
 
-    if remainingFrames.allSatisfy({ $0 == 0 }) {
+    if !isSmoothing {
       processingSectionCount = targetSectionCount
     }
   }
