@@ -733,7 +733,9 @@ public final class VoiceBandEnergyAnalyzer {
   public let channelCount: Int
   private let highPassAlpha: Double
   private let lowPassAlpha: Double
-  private var states: [ChannelState]
+  /// A fixed buffer, not an `Array`: mutating a stored array from the render
+  /// callback goes through `swift_beginAccess`.
+  private let states: UnsafeMutableBufferPointer<ChannelState>
 
   public init(sampleRate: Double, channelCount: Int) {
     self.sampleRate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 48_000
@@ -743,13 +745,16 @@ public final class VoiceBandEnergyAnalyzer {
     let lowPassRC = 1 / (2 * Double.pi * 4_000)
     self.highPassAlpha = highPassRC / (highPassRC + timeStep)
     self.lowPassAlpha = timeStep / (lowPassRC + timeStep)
-    self.states = Array(repeating: ChannelState(), count: self.channelCount)
+    self.states = .allocate(capacity: self.channelCount)
+    self.states.initialize(repeating: ChannelState())
+  }
+
+  deinit {
+    states.deallocate()
   }
 
   public func reset() {
-    for index in states.indices {
-      states[index] = ChannelState()
-    }
+    states.update(repeating: ChannelState())
   }
 
   public func analyze(
