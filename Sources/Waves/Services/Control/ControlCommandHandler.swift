@@ -44,7 +44,7 @@ struct ControlCommandHandler {
       return HandlingResult(response: .failure(id: request.id, .malformedRequest), session: session)
     }
 
-    let response: ControlResponse
+    var response: ControlResponse
     switch request.cmd {
     case .hello:
       response = handleHello(request, session: &session)
@@ -62,10 +62,16 @@ struct ControlCommandHandler {
       response = handleMutation(request)
     case .setBoost:
       response = await handleSetBoost(request)
+    case .listProfiles:
+      response = .success(id: request.id)
+      response.profiles = store.profiles.map(\.name)
     case .applyProfile:
       response = await handleApplyProfile(request)
     case .refresh:
       response = await handleRefresh(request)
+    }
+    if response.error == .audioNotRunning, let detail = store.audioUnavailableDetail {
+      response.message = detail
     }
     return HandlingResult(response: response, session: session)
   }

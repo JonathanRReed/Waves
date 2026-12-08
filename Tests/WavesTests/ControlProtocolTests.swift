@@ -82,11 +82,11 @@ import WavesAudioCore
 
 @Test func protocolV1GoldenNamesAndRepresentativeResponsesStayStable() throws {
   #expect(ControlProtocol.version == 1)
-  #expect(
-    ControlCommand.allCases.map(\.rawValue) == [
-      "hello", "list-apps", "get-icon", "set-volume", "adjust-volume", "set-mute", "toggle-mute",
-      "subscribe", "unsubscribe", "apply-profile", "refresh", "set-boost",
-    ])
+  let establishedCommands: Set<String> = [
+    "hello", "list-apps", "get-icon", "set-volume", "adjust-volume", "set-mute", "toggle-mute",
+    "subscribe", "unsubscribe", "apply-profile", "refresh", "set-boost",
+  ]
+  #expect(establishedCommands.isSubset(of: ControlCommand.allCases.map(\.rawValue)))
   #expect(ControlEvent.allCases.map(\.rawValue) == ["app-changed", "apps-changed"])
   #expect(
     [

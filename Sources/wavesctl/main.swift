@@ -14,16 +14,15 @@ private func fail(_ message: String, code: Int32 = 1) -> Never {
 
 private func describe(_ response: [String: JSONValue]) {
   guard response["ok"]?.boolValue == false else { return }
-  fail(
-    WavesCTLTerminalText.sanitized(
-      "error: \(response["error"]?.stringValue ?? "unknown")\n"
-        + (response["message"]?.stringValue ?? "")))
+  let code = WavesCTLTerminalText.sanitized(response["error"]?.stringValue ?? "unknown")
+  let message = response["message"]?.stringValue.map(WavesCTLTerminalText.sanitized) ?? ""
+  fail(message.isEmpty ? "error: \(code)" : "error: \(code)\n\(message)")
 }
 
 /// Every line that carries daemon-supplied text goes through the sanitizer
 /// before it reaches the terminal.
 private func emit(_ line: String) {
-  print(WavesCTLTerminalText.sanitized(line))
+  FileHandle.standardOutput.write(Data((WavesCTLTerminalText.sanitized(line) + "\n").utf8))
 }
 
 let command: WavesCTLCommand
@@ -106,6 +105,13 @@ do {
     describe(response)
     print("boost: \(response["boost"]?.numberValue ?? requested)x")
 
+  case .profiles:
+    let response = try client.request(command.request(id: 1))
+    describe(response)
+    for name in response["profiles"]?.arrayValue?.compactMap(\.stringValue) ?? [] {
+      emit(name)
+    }
+
   case .profile:
     let response = try client.request(command.request(id: 1))
     let counts = response["profile"]?.objectValue
@@ -132,8 +138,8 @@ do {
 
   case .watch:
     describe(try client.request(command.request(id: 1)))
-    print("Watching Waves. Change something in the app, or with another wavesctl, to see pushes.")
-    print("Ctrl-C to stop.")
+    try client.setReadTimeout(seconds: 0)
+    emit("Watching Waves. Press Ctrl-C to stop.")
     while true {
       let event = try client.receive()
       guard let name = event["event"]?.stringValue else { continue }
@@ -149,6 +155,7 @@ do {
   case .raw:
     let response = try client.request(command.request(id: 1))
     emit(JSONValue.object(response).description)
+    if response["ok"]?.boolValue == false { exit(1) }
   }
 } catch let error as WavesCTLTransportError {
   fail(error.description)

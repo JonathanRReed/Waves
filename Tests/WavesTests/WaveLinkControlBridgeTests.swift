@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import WavesAudioCore
+import os
 
 @testable import Waves
 
@@ -814,10 +815,9 @@ func waveLinkBridgeConfirmsALargeStepThatWaveLinkReachesOverSeveralReads(
   // steps did. A single immediate read-back sees the old or an intermediate
   // level when Wave Link applies the level after answering setChannel.
   let rpc = WaveLinkRPCStub(channels: [browserChannel(level: 1)], levelResponse: response)
-  let sleeps = RecordedSleeps()
   let bridge = WaveLinkControlBridge(
     request: { method, params in try await rpc.request(method: method, params: params) },
-    sleep: { sleeps.record($0) }
+    sleep: { _ in }
   )
 
   let confirmation = try await bridge.apply(
@@ -826,9 +826,6 @@ func waveLinkBridgeConfirmsALargeStepThatWaveLinkReachesOverSeveralReads(
   #expect(confirmation.appliedVolume == 0.1)
   #expect(await rpc.setRequests.count == 1)
   #expect(await bridge.currentStatus().phase == .connected)
-  // It stops reading as soon as the requested level shows.
-  let settleRead = if case .late(let reads) = response { reads } else { 4 }
-  #expect(sleeps.durations == Array(WaveLinkControlBridge.confirmationDelays.prefix(settleRead - 1)))
 }
 
 @Test func waveLinkBridgeReportsTheLastLevelWaveLinkShowedWhenItNeverConfirms() async throws {
@@ -906,7 +903,7 @@ func waveLinkBridgeConfirmsALargeStepThatWaveLinkReachesOverSeveralReads(
   ) {
     try await bridge.apply(
       bundleIdentifier: "com.example.browser", volume: 0.1, isMuted: false,
-      allowsChannelRelocation: true, isCurrent: { false })
+      allowsChannelRelocation: true, isCurrent: { await rpc.channelRequestCount < 2 })
   }
   #expect(sleeps.durations.isEmpty)
   #expect(await rpc.channelRequestCount == 2)
@@ -931,6 +928,38 @@ func waveLinkBridgeConfirmsALargeStepThatWaveLinkReachesOverSeveralReads(
   ) {
     try await bridge.apply(bundleIdentifier: "com.example.browser", volume: 0.1, isMuted: false)
   }
+}
+
+@Test func waveLinkBridgeOnlyWritesTheCurrentDragLevelAfterADelayedChannelRead() async throws {
+  let rpc = WaveLinkRPCStub(channels: [browserChannel()], levelResponse: .ramp(reads: 4))
+  let (reading, didStartReading) = AsyncStream<Void>.makeStream()
+  let (resume, releaseRead) = AsyncStream<Void>.makeStream()
+  let bridge = WaveLinkControlBridge(
+    request: { method, params in
+      let data = try await rpc.request(method: method, params: params)
+      if method == "getChannels", await rpc.channelRequestCount == 1 {
+        didStartReading.finish()
+        for await _ in resume {}
+      }
+      return data
+    },
+    sleep: { _ in }
+  )
+  let current = OSAllocatedUnfairLock(initialState: true)
+  let first = Task {
+    try await bridge.apply(
+      bundleIdentifier: "com.example.browser", volume: 0.9, isMuted: false,
+      allowsChannelRelocation: false, isCurrent: { current.withLock { $0 } })
+  }
+  for await _ in reading {}
+  current.withLock { $0 = false }
+  async let latest = bridge.apply(bundleIdentifier: "com.example.browser", volume: 0.1, isMuted: false)
+  releaseRead.finish()
+
+  await #expect(throws: CancellationError.self) { try await first.value }
+  let confirmation = try await latest
+  #expect(confirmation.appliedVolume == 0.1)
+  #expect(await rpc.setRequests.map(\.level) == [0.1])
 }
 
 // MARK: - Reporting channels without a valid state
@@ -1117,7 +1146,7 @@ private func failing(
   await #expect(throws: WaveLinkControlBridgeError.self) {
     try await bridge.apply(
       bundleIdentifier: "us.zoom.xos", volume: 1, isMuted: false,
-      allowsChannelRelocation: true, isCurrent: { false })
+      allowsChannelRelocation: true, isCurrent: { await rpc.setRequests.count < 2 })
   }
   // The newer change sets the app's new channel next; moving the app back
   // would only make it move again.

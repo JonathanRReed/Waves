@@ -412,21 +412,27 @@ extension AppStore {
     return true
   }
 
-  private func presentFinishSetupMessage() {
-    guard !toasts.contains(where: { $0.title == "Finish setup" }) else { return }
-    let detail: String
+  var audioUnavailableDetail: String? {
     switch startupState {
-    case .startingAudio, .savingPrivacyConsent:
-      detail = "Waves is still finishing setup. Wait a moment, then try again."
+    case .startingAudio:
+      "Waves is still starting. Try again shortly."
+    case .savingPrivacyConsent:
+      "Waves is still finishing setup. Try again shortly."
     case .failed:
-      detail = "Waves couldn't start. Use Retry Start Waves on the setup screen."
+      "Waves couldn't start. Use Retry Start Waves on the setup screen."
     case .idle, .awaitingPrivacy:
-      detail = "Choose Continue and Start Waves before using audio controls."
+      "Choose Continue and Start Waves before using audio controls."
     case .running:
-      return
+      nil
     case .shuttingDown:
-      detail = "Waves is closing and can't change audio now."
+      "Waves is closing. Open it again to change audio."
     }
+  }
+
+  private func presentFinishSetupMessage() {
+    guard let detail = audioUnavailableDetail,
+      !toasts.contains(where: { $0.title == "Finish setup" })
+    else { return }
     showToast(title: "Finish setup", detail: detail, kind: .warning)
   }
 

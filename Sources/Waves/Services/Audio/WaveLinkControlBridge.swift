@@ -415,7 +415,9 @@ actor WaveLinkControlBridge: WaveLinkControlling {
         await self.finishSequence()
         return confirmation
       } catch {
-        await self.recordFailure(error)
+        if !(error is CancellationError) {
+          await self.recordFailure(error)
+        }
         await self.finishSequence()
         throw error
       }
@@ -471,10 +473,12 @@ actor WaveLinkControlBridge: WaveLinkControlling {
       throw WaveLinkControlBridgeError.invalidVolume
     }
 
+    try await requireCurrent(isCurrent)
     try await validatePeer()
     let applicationInfo = try await handshake()
 
     var channels = try await readChannels()
+    try await requireCurrent(isCurrent)
     let matchingChannels = channels.filter { $0.isSoftware && $0.holds(bundleIdentifier) }
 
     // Wave Link stores channel levels as whole percentages. Sending a slider's
@@ -515,8 +519,12 @@ actor WaveLinkControlBridge: WaveLinkControlling {
       var destinationIsReady = false
       do {
         _ = try await request("setChannel", try encoder.encode(prepareRequest))
-        for (read, delay) in ([Duration.zero] + Self.confirmationDelays).enumerated() {
-          if read > 0 { try await sleep(delay) }
+        for delay in [Duration.zero] + Self.confirmationDelays {
+          if delay > .zero {
+            try await requireCurrent(isCurrent)
+            try await sleep(delay)
+            try await requireCurrent(isCurrent)
+          }
           guard
             let destination = try await readChannels().first(where: { $0.id == empty.id }),
             destination.isSoftware, destination.apps.isEmpty,
@@ -542,6 +550,7 @@ actor WaveLinkControlBridge: WaveLinkControlling {
           "Wave Link did not confirm the level and mute for \(empty.name) before the move, so the app was left on its current channel."
         )
       }
+      try await requireCurrent(isCurrent)
       relocationSource = source
       do {
         let addRequest = AddToChannelRequest(appID: bundleIdentifier, channelID: empty.id)
@@ -587,6 +596,11 @@ actor WaveLinkControlBridge: WaveLinkControlling {
       guard let relocationSource, await isCurrent() else { throw error }
       throw await undoRelocation(of: bundleIdentifier, to: relocationSource, after: error)
     }
+  }
+
+  private func requireCurrent(_ isCurrent: @Sendable () async -> Bool) async throws {
+    guard await isCurrent() else { throw CancellationError() }
+    try Task.checkCancellation()
   }
 
   /// Moves an app back to the channel it was moved from after a failed
@@ -641,6 +655,7 @@ actor WaveLinkControlBridge: WaveLinkControlling {
     guard targetChannel.mixes?.isEmpty != true else {
       throw WaveLinkControlBridgeError.channelNotInMix(targetChannel.name)
     }
+    try await requireCurrent(isCurrent)
 
     let setRequest = SetChannelRequest(id: targetChannel.id, level: channelVolume, isMuted: isMuted)
     // Once `setChannel` is on its way the channel may already have changed, so
@@ -655,12 +670,9 @@ actor WaveLinkControlBridge: WaveLinkControlling {
       )
       for (read, delay) in ([Duration.zero] + Self.confirmationDelays).enumerated() {
         if read > 0 {
-          guard await isCurrent() else {
-            throw WaveLinkControlBridgeError.readBackMismatch(
-              "A newer change replaced this one before Wave Link confirmed it."
-            )
-          }
+          try await requireCurrent(isCurrent)
           try await sleep(delay)
+          try await requireCurrent(isCurrent)
         }
         let confirmedChannels = try await readChannels()
         let confirmedMatches = confirmedChannels.filter { $0.isSoftware && $0.holds(bundleIdentifier) }
@@ -702,8 +714,7 @@ actor WaveLinkControlBridge: WaveLinkControlling {
       }
       throw problem
     } catch is CancellationError {
-      // A newer edit cancels this task while it waits. The change was already
-      // sent, so what Wave Link last showed still has to reach the row.
+      // Keep what Wave Link reported after a write that may have reached it.
       throw WaveLinkControlBridgeError.unconfirmed(
         .readBackMismatch("A newer change replaced this one before Wave Link confirmed it."),
         observed: observed
@@ -879,14 +890,13 @@ actor WaveLinkLoopbackSession {
     cancelIdleClose()
     if let connection, socket != nil {
       let peerVerifier = self.peerVerifier
-      guard await Task.detached(priority: .utility, operation: { peerVerifier(connection.endpoint) }).value else {
-        closeSocket(with: .abnormalClosure)
-        throw WaveLinkControlBridgeError.unverifiedLoopbackPeer
+      if await Task.detached(priority: .utility, operation: { peerVerifier(connection.endpoint) }).value {
+        try Task.checkCancellation()
+        return connection
       }
-      try Task.checkCancellation()
-      return connection
+      closeSocket()
     }
-    closeSocket(with: .goingAway)
+    try Task.checkCancellation()
 
     let candidateProvider = self.candidateProvider
     let candidates = try await Task.detached(priority: .utility) {
@@ -921,11 +931,11 @@ actor WaveLinkLoopbackSession {
         return connection
       } catch {
         if error is CancellationError || Task.isCancelled {
-          socket.cancel(with: .abnormalClosure, reason: nil)
+          socket.cancel(with: .goingAway, reason: nil)
           throw CancellationError()
         }
         rejections.append("port \(candidate.port): \(error.localizedDescription)")
-        socket.cancel(with: .abnormalClosure, reason: nil)
+        socket.cancel(with: .goingAway, reason: nil)
       }
     }
     let detail =
@@ -963,7 +973,7 @@ actor WaveLinkLoopbackSession {
     } catch {
       // Never keep a socket that produced any failure; the next sequence
       // rediscovers the port, which is what a Wave Link restart requires.
-      closeSocket(with: .abnormalClosure)
+      closeSocket()
       throw error
     }
   }
@@ -984,12 +994,12 @@ actor WaveLinkLoopbackSession {
 
   func close() {
     cancelIdleClose()
-    closeSocket(with: .goingAway)
+    closeSocket()
   }
 
   private func closeIfIdle(generation: UInt64) {
     guard !Task.isCancelled, activeRequests == 0, connectionGeneration == generation else { return }
-    closeSocket(with: .goingAway)
+    closeSocket()
   }
 
   private func cancelIdleClose() {
@@ -997,8 +1007,8 @@ actor WaveLinkLoopbackSession {
     idleCloseTask = nil
   }
 
-  private func closeSocket(with code: URLSessionWebSocketTask.CloseCode) {
-    socket?.cancel(with: code, reason: nil)
+  private func closeSocket() {
+    socket?.cancel(with: .goingAway, reason: nil)
     socket = nil
     connection = nil
   }
@@ -1106,13 +1116,13 @@ actor WaveLinkLoopbackSession {
           }
           try Task.checkCancellation()
           guard let response = completion else {
-            socket.cancel(with: .abnormalClosure, reason: nil)
+            socket.cancel(with: .goingAway, reason: nil)
             throw timeoutError
           }
           return response
         }
       } onCancel: {
-        socket.cancel(with: .abnormalClosure, reason: nil)
+        socket.cancel(with: .goingAway, reason: nil)
       }
     } catch is CancellationError {
       throw CancellationError()

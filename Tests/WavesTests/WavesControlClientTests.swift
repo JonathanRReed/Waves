@@ -145,7 +145,7 @@ func wavesCTLPercentageFormattingStaysBounded(testCase: (value: Double, expected
     path: "/tmp/waves.sock", system: ScriptedControlClientSystem(readResults: [.eof]))
   #expect(throws: WavesCTLTransportError.unexpectedEOF) { _ = try eof.receive() }
 
-  let oversized = Data(repeating: 0x41, count: WavesControlProtocol.maximumLineBytes + 1)
+  let oversized = Data(repeating: 0x41, count: 2 * 1024 * 1024 + 1)
   let framing = try WavesControlSocketClient(
     path: "/tmp/waves.sock", system: ScriptedControlClientSystem(readResults: [.data(oversized)]))
   #expect(throws: WavesCTLTransportError.oversizedFrame) { _ = try framing.receive() }
@@ -157,6 +157,17 @@ func wavesCTLPercentageFormattingStaysBounded(testCase: (value: Double, expected
   let unexpected = try WavesControlSocketClient(
     path: "/tmp/waves.sock", system: ScriptedControlClientSystem(readResults: [.data(Data("{}\n".utf8))]))
   #expect(throws: WavesCTLTransportError.unexpectedResponse) { _ = try unexpected.receive() }
+}
+
+@Test func wavesCTLReadsAnIconLargerThanTheServerRequestLimit() throws {
+  let icon = Data(repeating: 0xAA, count: 60 * 1024).base64EncodedString()
+  let reply = Data("{\"ok\":true,\"icon\":\"\(icon)\"}\n".utf8)
+  let reads = stride(from: 0, to: reply.count, by: 8192).map { offset in
+    WavesControlReadResult.data(reply.subdata(in: offset..<min(offset + 8192, reply.count)))
+  }
+  let client = try WavesControlSocketClient(path: "/tmp/waves.sock", system: ScriptedControlClientSystem(readResults: reads))
+  let response = try client.request(WavesCTLCommand.icon(app: "example.app").request())
+  #expect(response["icon"]?.stringValue == icon)
 }
 
 private final class ScriptedControlClientSystem: WavesControlSocketSystem, @unchecked Sendable {
