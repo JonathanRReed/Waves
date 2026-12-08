@@ -3,8 +3,8 @@ import SwiftUI
 // MARK: - Data
 
 /// One live app's contribution to the mixed-wave visualizer: a stable identity
-/// (so the wave's "voice" — its frequencies, drift, and hue — stays the same
-/// for the same app across frames and sessions) and its perceptual level.
+/// (so the wave's "voice" — its frequencies and drift — stays the same for the
+/// same app across frames and sessions) and its perceptual level.
 struct WaveComponent: Equatable, Identifiable {
   let id: String
   /// 0...1, already perceptually curved upstream (see `AppStore.waveComponents`).
@@ -36,16 +36,16 @@ struct WaveformSnapshot: Equatable {
 ///
 /// Each app gets a deterministic "voice" derived from its logical ID: three
 /// sine partials at irrational-feeling frequency ratios, individual drift
-/// speeds and directions, and a hue from the cyan/teal family. The same app
-/// always waves the same way — Spotify's wave is recognizably Spotify's.
+/// speeds and directions. The same app always waves the same way — Spotify's
+/// wave is recognizably Spotify's.
 @MainActor
 final class WaveEngine {
   struct Voice {
     /// Eased level (fast attack / slow release), 0...1.
     var eased: Double = 0
     var target: Double = 0
-    /// Eased 0...1 mix toward "an equalizer is shaping this stream" — drives
-    /// the sculpted bright core so the state change fades in, never pops.
+    /// Eased 0...1 mix toward "an equalizer is shaping this stream", so the
+    /// state change fades in, never pops.
     var eqMix: Double = 0
     var eqTarget: Double = 0
     /// Eased adaptive gain in dB (negative = ducked by Sidechain Focus).
@@ -59,10 +59,6 @@ final class WaveEngine {
     /// from looking mechanically mirrored.
     let speeds: [Double]
     let weights: [Double]
-    /// Index into `WavesTheme.waveVoiceColors`. Stored rather than resolved so an
-    /// app keeps the same voice across palette and appearance changes — the
-    /// identity is the slot, not the hue.
-    let colorIndex: Int
 
     init(seed: UInt64) {
       var rng = SplitMix64(seed: seed)
@@ -84,24 +80,17 @@ final class WaveEngine {
         rng.nextDouble() * 2 * .pi,
         rng.nextDouble() * 2 * .pi,
       ]
-      colorIndex = Int(seed % UInt64(Self.voiceSlotCount))
     }
 
     /// The partial-weight mix an equalized voice eases toward: energy moves
     /// into the higher partials so the thread reads as sculpted, not just
     /// louder. Same total weight as the resting mix.
     static let equalizedWeights: [Double] = [0.42, 0.36, 0.22]
-
-    /// How many distinct voice slots exist. The colours themselves live on
-    /// `WavesTheme.waveVoiceColors`, one family per palette and appearance, per
-    /// DESIGN.md's Signal Rarity Rule: voices differ in temperature within one
-    /// hue, never in hue family.
-    static let voiceSlotCount = 4
   }
 
   private(set) var voices: [String: Voice] = [:]
-  /// Eased combined energy, 0...1 — drives the sum wave's glow intensity and
-  /// the crossfade against the resting hairline.
+  /// Eased combined energy, 0...1 — drives the crossfade between the sum wave
+  /// and the resting hairline.
   private(set) var energy: Double = 0
   private(set) var restPhases: [Double] = [0, .pi / 3]
   private(set) var time: TimeInterval = 0
@@ -209,10 +198,10 @@ private struct SplitMix64 {
 // MARK: - View
 
 /// The signature piece of the app: live superposition. Every playing app is a
-/// thin translucent wave — its own frequencies, its own drift, its amplitude
-/// riding that app's actual output level — and the bright wave through the
-/// middle is their literal point-wise **sum**. When two apps play, you can
-/// watch their crests reinforce and their opposing phases cancel; that
+/// thin wave in that app's colour — its own frequencies, its own drift, its
+/// amplitude riding that app's actual output level — and the accent wave
+/// through the middle is their literal point-wise **sum**. When two apps play,
+/// you can watch their crests reinforce and their opposing phases cancel; that
 /// interference is computed, not staged. The name of the app, drawn.
 ///
 /// Rendering is one continuous `Canvas` path for every state — loud, quiet,
@@ -235,15 +224,13 @@ struct MixedWaveformView: View {
   /// Per-app live contributions (real signal, no linger — see the live-state
   /// invariant note on `AppStore.waveComponents`).
   let components: [WaveComponent]
-  /// Combined perceptual level 0...1, for glow intensity and accessibility.
+  /// Combined perceptual level 0...1.
   let level: Double
+  /// Line colour by component id. An id with no entry draws neutral.
+  let colors: [String: NSColor]
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
-  /// The waveform is the app's signature surface and was the only themed one
-  /// that ignored the theme: every colour was a compile-time constant tuned for
-  /// the dark palette, leaving it near-invisible on macOS Light — the default
-  /// appearance — and clashing with Graphite.
   @Environment(\.wavesTheme) private var theme
   /// Paused while no Waves window is on screen; halved while Waves is visible
   /// but not frontmost. See `RenderActivityMonitor`.
@@ -285,9 +272,8 @@ struct MixedWaveformView: View {
         }
       }
     }
-    // Fade every layer — baseline, threads, sum, glow — out over the last few
-    // percent of each side, so the band dissolves into its surface instead of
-    // ending in a hard-cut line against the container edge.
+    // Fade every line out over the last few percent of each side, so the band
+    // dissolves into its surface instead of ending in a hard-cut line.
     .mask(
       LinearGradient(
         stops: [
@@ -325,14 +311,6 @@ struct MixedWaveformView: View {
 
   // MARK: Drawing
 
-  /// Resolves a voice's slot to a colour from the current palette. Wraps
-  /// defensively so a future palette with fewer entries cannot trap.
-  private func voiceColor(_ voice: WaveEngine.Voice) -> Color {
-    let palette = theme.waveVoiceColors
-    guard !palette.isEmpty else { return theme.waveMid }
-    return palette[voice.colorIndex % palette.count]
-  }
-
   private func draw(_ context: GraphicsContext, size: CGSize) {
     let width = size.width
     guard width > 4, size.height > 4 else { return }
@@ -341,9 +319,9 @@ struct MixedWaveformView: View {
 
     let sampleCount = max(48, min(180, Int(width / 2.5)))
     // Sorted by key so draw order is stable frame to frame — dictionary order
-    // isn't, and z-order flapping where translucent strokes cross reads as
-    // shimmer.
-    let voices = engine.voices.sorted { $0.key < $1.key }.map(\.value).filter { $0.eased > 0.004 }
+    // isn't, and z-order flapping where strokes cross reads as shimmer.
+    let live = engine.voices.sorted { $0.key < $1.key }.filter { $0.value.eased > 0.004 }
+    let voices = live.map(\.value)
     let energy = engine.energy
     // Live layers fade in as energy rises; the resting hairline fades out on
     // the same curve, so the two are never both fully present.
@@ -374,7 +352,7 @@ struct MixedWaveformView: View {
     }
 
     // Sample every curve once; build the component paths and the sum path in
-    // the same pass so the bright wave is provably the sum of the thin ones.
+    // the same pass so the sum is provably the sum of the thin ones.
     var componentPoints: [[CGPoint]] = Array(repeating: [], count: voices.count)
     var sumPoints: [CGPoint] = []
     sumPoints.reserveCapacity(sampleCount + 1)
@@ -395,7 +373,7 @@ struct MixedWaveformView: View {
         sum += y
         componentPoints[index].append(CGPoint(x: x, y: midY - y))
       }
-      // Soft limiter: constructive peaks bloom toward the band edge but can
+      // Soft limiter: constructive peaks grow toward the band edge but can
       // never clip through it — tanh gives the compression a musical knee.
       // The pre-limiter gain lets a single moderate source already swing a
       // healthy arc; multiple loud sources compress gracefully near the edge.
@@ -420,76 +398,29 @@ struct MixedWaveformView: View {
       lineWidth: 1
     )
 
-    let coreGradient = GraphicsContext.Shading.linearGradient(
-      Gradient(colors: [theme.waveMid, theme.waveCore, theme.waveMid]),
-      startPoint: CGPoint(x: 0, y: midY),
-      endPoint: CGPoint(x: width, y: midY)
-    )
+    let line = StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round)
+    let sumLine = StrokeStyle(lineWidth: increased ? 2.2 : 1.7, lineCap: .round, lineJoin: .round)
+    func stroke(_ path: Path, _ color: Color, _ style: StrokeStyle, opacity: Double) {
+      var layer = context
+      layer.opacity = opacity
+      layer.stroke(path, with: .color(color), style: style)
+    }
 
     if restMix > 0.01, restPoints.count > 1 {
-      let restPath = smoothPath(through: restPoints)
-      context.drawLayer { layer in
-        layer.addFilter(.blur(radius: 4))
-        layer.opacity = 0.20 * restMix * Self.glow
-        layer.stroke(restPath, with: coreGradient, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-      }
-      context.drawLayer { layer in
-        layer.opacity = (increased ? 0.85 : 0.55) * restMix
-        layer.stroke(restPath, with: coreGradient, style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-      }
+      stroke(
+        smoothPath(through: restPoints), theme.accent, line,
+        opacity: (increased ? 0.85 : 0.55) * restMix)
     }
 
     guard liveMix > 0.01, sumPoints.count > 1 else { return }
-    let sumPath = smoothPath(through: sumPoints)
 
-    // 3. Soft energy fill between the sum and the baseline — gives the wave a
-    // body of light instead of leaving it a wire drawing. Kept faint; the
-    // strokes carry the art.
-    var fillPath = sumPath
-    fillPath.addLine(to: CGPoint(x: width, y: midY))
-    fillPath.addLine(to: CGPoint(x: 0, y: midY))
-    fillPath.closeSubpath()
-    context.drawLayer { layer in
-      layer.opacity = (0.05 + 0.09 * energy) * liveMix * Self.glow
-      layer.fill(fillPath, with: .color(theme.waveMid))
+    for (index, entry) in live.enumerated() where componentPoints[index].count > 1 {
+      stroke(
+        smoothPath(through: componentPoints[index]),
+        Color(nsColor: colors[entry.key] ?? AppColorStore.fallback), line,
+        opacity: (increased ? 1 : 0.66) * liveMix)
     }
-
-    // 4. The component voices — luminous threads, each in its own cyan
-    // temperature. These are the addends; they sit *under* the sum's glow so
-    // the bright wave reads as gathering them up. Each thread gets its own
-    // soft underlay so it reads as a strand of light, not a pencil line —
-    // legible enough that the eye can follow one voice into the sum.
-    for (index, voice) in voices.enumerated() where componentPoints[index].count > 1 {
-      let path = smoothPath(through: componentPoints[index])
-      context.drawLayer { layer in
-        layer.addFilter(.blur(radius: 2.5))
-        layer.opacity = (0.16 + 0.22 * voice.eased) * liveMix * Self.glow
-        layer.stroke(path, with: .color(voiceColor(voice)), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
-      }
-      context.drawLayer { layer in
-        layer.opacity = (0.32 + 0.38 * voice.eased) * liveMix
-        layer.stroke(path, with: .color(voiceColor(voice)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-      }
-    }
-
-    // 5. The sum — halo, body, then a crisp bright core. Three layers of the
-    // same path at different blurs is what makes it read as light rather than
-    // a plotted line.
-    context.drawLayer { layer in
-      layer.addFilter(.blur(radius: 8 + 5 * energy))
-      layer.opacity = (0.12 + 0.30 * energy) * liveMix * Self.glow
-      layer.stroke(sumPath, with: coreGradient, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
-    }
-    context.drawLayer { layer in
-      layer.addFilter(.blur(radius: 2.5))
-      layer.opacity = (0.28 + 0.42 * energy) * liveMix * Self.glow
-      layer.stroke(sumPath, with: coreGradient, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-    }
-    context.drawLayer { layer in
-      layer.addFilter(.blur(radius: 0.4))
-      layer.opacity = (0.80 + 0.20 * energy) * liveMix
-      layer.stroke(sumPath, with: coreGradient, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-    }
+    stroke(smoothPath(through: sumPoints), theme.accent, sumLine, opacity: liveMix)
   }
 
   /// Spatial envelope: energy blooms in the center of the band and the waves
@@ -524,8 +455,6 @@ struct MixedWaveformView: View {
     path.addLine(to: points[points.count - 1])
     return path
   }
-
-  private static let glow = 1.0
 }
 
 // MARK: - Store adapter
@@ -541,23 +470,31 @@ struct HeaderWaveform: View {
   var body: some View {
     let snapshot = store.waveformSnapshot
     let components = snapshot.components
-    MixedWaveformView(components: components, level: Double(snapshot.mixedAudioLevel))
-      .frame(height: height)
-      .frame(maxWidth: .infinity)
-      // Quiet corner chips naming what's shaping the sound right now, so the
-      // wave's texture/amplitude changes are labeled, not mysterious.
-      .overlay(alignment: .topTrailing) {
-        HStack(spacing: 4) {
-          if components.contains(where: \.isEqualized) {
-            processingChip("EQ", help: "An equalizer is shaping the highlighted audio.")
-          }
-          if let focusText = focusText(for: components) {
-            processingChip(focusText, help: "Sidechain Focus is adjusting app volumes to keep the foreground clear.")
-          }
+    // Every visible app, not just the playing ones, so a wave keeps its colour
+    // while it settles.
+    let appColors = store.visibleAppsUnordered.map {
+      ($0.logicalID, AppColorStore.shared.color(for: $0.bundleID))
+    }
+    let colors = Dictionary(appColors, uniquingKeysWith: { first, _ in first })
+    MixedWaveformView(
+      components: components, level: Double(snapshot.mixedAudioLevel), colors: colors
+    )
+    .frame(height: height)
+    .frame(maxWidth: .infinity)
+    // Quiet corner chips naming what's shaping the sound right now, so the
+    // wave's texture/amplitude changes are labeled, not mysterious.
+    .overlay(alignment: .topTrailing) {
+      HStack(spacing: 4) {
+        if components.contains(where: \.isEqualized) {
+          processingChip("EQ", help: "An equalizer is shaping the highlighted audio.")
         }
-        .padding(.top, 2)
-        .padding(.trailing, 6)
+        if let focusText = focusText(for: components) {
+          processingChip(focusText, help: "Sidechain Focus is adjusting app volumes to keep the foreground clear.")
+        }
       }
+      .padding(.top, 2)
+      .padding(.trailing, 6)
+    }
   }
 
   /// "Focus −4 dB" while the adaptive engine is actively holding something
