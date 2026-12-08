@@ -1742,7 +1742,7 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     try ensureRouteWorkCurrent(generationContext, repairContext)
     logger.error("Giving up on managed route for \(app.displayName) after \(maxRetries) attempts: \(lastError?.localizedDescription ?? "unknown error")")
     throw BackendError.managedRouteUnavailable(
-      "Waves couldn't take over audio for \(app.displayName). If this keeps happening, check that audio capture is allowed in System Settings › Privacy & Security."
+      "Waves couldn't take over audio for \(app.displayName). If this keeps happening, check that Waves is allowed in System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only."
     )
   }
 
