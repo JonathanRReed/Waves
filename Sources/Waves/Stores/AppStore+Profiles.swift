@@ -48,6 +48,7 @@ extension AppStore {
       volumeUndo.removeValue(forKey: entry.appID)
     }
     let excludedAppIDsAtSubmission = Set(preferences.excludedAppIDs)
+    let deviceIDAtSubmission = currentDeviceID
     // A saved EQ restores the sound, not the app's Adaptive Mix role, which
     // lives in the same settings value.
     var submittedProfile = profile
@@ -138,6 +139,7 @@ extension AppStore {
         generation: generation,
         affectedLiveAppIDs: affectedLiveAppIDs,
         excludedAppIDsAtSubmission: excludedAppIDsAtSubmission,
+        deviceIDAtSubmission: deviceIDAtSubmission,
         skippedOutputs: skippedOutputs,
         backendResult: backendResult
       )
@@ -159,6 +161,7 @@ extension AppStore {
     generation: UInt64,
     affectedLiveAppIDs: Set<String>,
     excludedAppIDsAtSubmission: Set<String>,
+    deviceIDAtSubmission: String?,
     skippedOutputs: [SkippedProfileOutput],
     backendResult: ProfileApplyResult
   ) async {
@@ -183,7 +186,8 @@ extension AppStore {
     let persistenceResult = await persistProfileRows(
       result,
       profile: profile,
-      generation: generation
+      generation: generation,
+      deviceIDAtSubmission: deviceIDAtSubmission
     )
 
     // Persistence and diagnostics are suspension points. A direct edit started
@@ -521,11 +525,13 @@ extension AppStore {
   private func persistProfileRows(
     _ result: ProfileApplyResult,
     profile: Profile,
-    generation: UInt64
+    generation: UInt64,
+    deviceIDAtSubmission: String?
   ) async -> ProfilePersistenceResult {
     var preferenceAppIDs = Set<String>()
     var devicePresetKeys: [(deviceID: String, appID: String)] = []
-    let deviceID = preferences.enablePerDeviceVolumePresets ? currentDeviceID : nil
+    // The levels were chosen for the output in use when the profile started.
+    let deviceID = preferences.enablePerDeviceVolumePresets ? deviceIDAtSubmission : nil
 
     for (entry, row) in zip(profile.entries, result.rows) {
       guard entry.hasLevels,
@@ -960,6 +966,7 @@ extension AppStore {
   /// profile's members: restoring only member levels would leave any app the
   /// user tweaked mid-session stranded at its session value.
   private func captureMixRestorePoint(before profile: Profile) {
+    let profileLevelAppIDs = Set(profile.entries.filter(\.hasLevels).map(\.appID))
     let entries = visibleApps.map { app -> ProfileEntry in
       // Only apps whose mix Waves actually owns get a level-bearing entry.
       //
@@ -972,9 +979,12 @@ extension AppStore {
       // whole set. Untouched apps still need a membership-only entry so the
       // restore point remembers they were present, but nothing about their
       // levels needs restoring — they were never changed.
+      // An app this profile is about to take over is restored too, to the
+      // level it plays at now, or Reset Mix would leave the profile's change.
       let isOwned =
         app.routingState == .managed
         || preferences.appAudioIntents[app.logicalID] != nil
+        || profileLevelAppIDs.contains(app.logicalID)
       guard isOwned else { return ProfileEntry(appID: app.logicalID) }
       return ProfileEntry(
         appID: app.logicalID,
@@ -1134,6 +1144,9 @@ extension AppStore {
       }
 
     guard !entries.isEmpty else { return .noEligibleApps }
+    guard targetIndex != nil || profiles.count < ProfilePayloadDecoder.maxProfiles else {
+      return .tooManyProfiles(maximum: ProfilePayloadDecoder.maxProfiles)
+    }
 
     let savedProfileID: UUID
     if let targetIndex {
@@ -1313,43 +1326,15 @@ extension AppStore {
             return
           }
 
-          // Validate and build the entire batch into a local working copy BEFORE
-          // touching the observed `profiles` array. Any validation failure returns
-          // without having mutated `profiles`, so a multi-profile backup with a
-          // single bad entry leaves the live library (and the UI) unchanged —
-          // restoring the original atomic behavior for the multi-profile case.
-          var working = store.profiles
-          var importedNames: [String] = []
-          for profile in decoded {
-            // Validate profile structure. Trim first so a whitespace-only name is
-            // rejected (isEmpty alone passes "   ") and bound the length to match
-            // the editor's 100-character cap.
-            let trimmedName = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmedName.isEmpty {
-              store.showToast(title: "Import failed", detail: "Profile name cannot be empty.", kind: .error)
-              return
-            }
-
-            if trimmedName.count > Profile.maxNameLength {
-              store.showToast(title: "Import failed", detail: "Profile name exceeds \(Profile.maxNameLength) characters.", kind: .error)
-              return
-            }
-
-            if profile.entries.count > Profile.maxEntries {
-              store.showToast(title: "Import failed", detail: "Profile has too many entries (max \(Profile.maxEntries)).", kind: .error)
-              return
-            }
-
-            // Keep an existing same-name profile intact. Imports get a clear,
-            // unique name so restoring a file can never overwrite local work.
-            let importedName = Self.uniqueImportedProfileName(trimmedName, among: working)
-            var imported = profile
-            imported.id = UUID()
-            imported.name = importedName
-            imported.createdAt = .now
-            imported.updatedAt = .now
-            working.append(imported)
-            importedNames.append(importedName)
+          let working: [Profile]
+          let importedNames: [String]
+          switch Self.libraryImporting(decoded, into: store.profiles) {
+          case let .imported(library, names):
+            working = library
+            importedNames = names
+          case let .rejected(reason):
+            store.showToast(title: "Import failed", detail: reason, kind: .error)
+            return
           }
 
           // Every profile passed — commit the batch atomically and persist once.
@@ -1366,6 +1351,47 @@ extension AppStore {
         }
       }
     }
+  }
+
+  enum ProfileImport: Equatable {
+    case imported(library: [Profile], names: [String])
+    case rejected(String)
+  }
+
+  /// The library with `decoded` appended, or why it is refused. All or
+  /// nothing: one bad profile, or a library larger than Waves will reopen,
+  /// leaves `library` as it was.
+  nonisolated static func libraryImporting(_ decoded: [Profile], into library: [Profile]) -> ProfileImport {
+    guard library.count + decoded.count <= ProfilePayloadDecoder.maxProfiles else {
+      return .rejected("Waves keeps up to \(ProfilePayloadDecoder.maxProfiles) profiles. Delete some, then import again.")
+    }
+    var working = library
+    var importedNames: [String] = []
+    for profile in decoded {
+      // Trim first so a whitespace-only name is rejected, and bound the length
+      // to match the editor's cap.
+      let trimmedName = profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmedName.isEmpty {
+        return .rejected("Profile name cannot be empty.")
+      }
+      if trimmedName.count > Profile.maxNameLength {
+        return .rejected("Profile name exceeds \(Profile.maxNameLength) characters.")
+      }
+      if profile.entries.count > Profile.maxEntries {
+        return .rejected("Profile has too many entries (max \(Profile.maxEntries)).")
+      }
+      // Keep an existing same-name profile intact. Imports get a clear,
+      // unique name so restoring a file can never overwrite local work.
+      let importedName = uniqueImportedProfileName(trimmedName, among: working)
+      var imported = profile
+      imported.id = UUID()
+      imported.name = importedName
+      imported.createdAt = .now
+      imported.updatedAt = .now
+      working.append(imported)
+      importedNames.append(importedName)
+    }
+    return .imported(library: working, names: importedNames)
   }
 
   /// Decodes profiles from any shape Waves itself writes: the versioned

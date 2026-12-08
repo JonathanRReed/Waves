@@ -161,7 +161,10 @@ extension AppStore {
       let mediaAppIDs = Set(
         visibleApps.filter { $0.category == .media && !isExcluded($0) }.map(\.logicalID))
       guard isCallActive != microphoneCall.lastApplied else {
-        guard isCallActive else { return }
+        guard isCallActive else {
+          await retryCallUnmutes()
+          return
+        }
         // Mid-call: a newly chosen call app is unmuted if an automatic mute
         // caught it, and a media app that appeared since the call started is
         // muted. Apps already decided about are left alone, so manual unmutes
@@ -187,16 +190,32 @@ extension AppStore {
       // session snapshot, whose `isActive` flags are only refreshed periodically.
       let frontmost = NSWorkspace.shared.frontmostApplication
       let currentFrontmostApp = frontmost?.bundleIdentifier
-      guard currentFrontmostApp != previousFrontmostApp else { return }
-      previousFrontmostApp = currentFrontmostApp
-
       let frontmostCategory = frontmost.map {
         AppDiscoveryPolicy.inferCategory(bundleID: $0.bundleIdentifier, displayName: $0.localizedName ?? "")
       }
+      guard currentFrontmostApp != previousFrontmostApp else {
+        if frontmostCategory != .conferencing {
+          await retryCallUnmutes()
+        }
+        return
+      }
+      previousFrontmostApp = currentFrontmostApp
       await applyAutomaticConferencingTransition(
         isConferencingActive: frontmostCategory == .conferencing
       )
     }
+  }
+
+  /// With no call, a call mute whose release failed is tried again on each
+  /// pass (the session refresh runs one every few seconds) until it lands.
+  private func retryCallUnmutes() async {
+    guard
+      session.apps.contains(where: {
+        $0.isMuted && $0.muteSource == .autoConferencing
+          && appIntentCoordinator.ownsAutomaticMute(for: $0.logicalID)
+      })
+    else { return }
+    await applyAutomaticConferencingTransition(isConferencingActive: false)
   }
 
   /// Applies the automatic conferencing transition through the same complete,

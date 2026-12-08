@@ -45,6 +45,23 @@ extension AppStore {
         continue
       }
 
+      // A newer profile or a direct edit owns what happens next; nothing more
+      // from this batch reaches the backend.
+      guard appIntentCoordinator.isCurrentProfile(generation),
+        !appIntentCoordinator.hasNewerGeneration(than: generation, for: entry.appID)
+      else {
+        rows.append(
+          ProfileRowApplyResult(
+            entryIndex: entryIndex,
+            appID: entry.appID,
+            generation: generation,
+            outcome: .superseded,
+            resultingApp: nil,
+            detail: "A newer change superseded this profile row."
+          )
+        )
+        continue
+      }
       let intent = completeAppRouteIntent(
         forAppID: entry.appID,
         overrides: AppIntentOverrides(
@@ -295,6 +312,7 @@ extension AppStore {
       backendResult,
       intent: intent,
       projectedMuteSource: start.projectedMuteSource,
+      priorMuteSource: start.priorMuteSource,
       isTransient: isTransient
     )
 
@@ -354,13 +372,14 @@ extension AppStore {
     _ result: AppIntentApplyResult,
     intent: AppRouteIntent,
     projectedMuteSource: MuteSource?,
+    priorMuteSource: MuteSource?,
     isTransient: Bool = false
   ) {
     let mutation = appIntentCoordinator.reconcileRuntime(
       result,
       intent: intent,
       projectedMuteSource: projectedMuteSource,
-      cachedApp: session.apps.first(matchingAppKey: intent.appID),
+      priorMuteSource: priorMuteSource,
       pinnedAppIDs: Set(preferences.pinnedAppIDs),
       excludedAppIDs: Set(preferences.excludedAppIDs)
     )

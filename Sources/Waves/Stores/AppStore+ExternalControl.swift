@@ -330,6 +330,7 @@ extension AppStore {
       LaunchPerformanceRecorder.active?.mark(.snapshotReady)
       guard !Task.isCancelled, startupState != .shuttingDown else { return }
       session = mergedSession(with: built, cached: warmSnapshot)
+      lastHandledOutputDeviceID = currentDeviceID
       cleanupStaleEntries()
       await reapplyRestoredAudioState()
       LaunchPerformanceRecorder.active?.mark(.restoredRoutesReady)
@@ -484,12 +485,12 @@ extension AppStore {
     }
 
     do {
-      let knownAppIDs = Set(session.apps.map(\.logicalID))
+      let knownLifetimes = knownProcessLifetimes()
       let refreshed = try await backend.refresh()
       guard !Task.isCancelled, startupState == .running else { return false }
       session = mergedSession(with: refreshed, cached: session)
       cleanupStaleEntries()
-      await restoreNewlyAppearedConfiguredApps(excluding: knownAppIDs)
+      await restoreNewlyAppearedConfiguredApps(excluding: knownLifetimes)
       guard !Task.isCancelled, startupState == .running else { return false }
       persistSessionSnapshot()
       diagnostics = await backend.diagnosticsReport()
@@ -546,13 +547,13 @@ extension AppStore {
     defer { isRunningSessionMaintenance = false }
 
     do {
-      let knownAppIDs = Set(session.apps.map(\.logicalID))
+      let knownLifetimes = knownProcessLifetimes()
       let rebuilt = try await backend.refresh()
       let merged = mergedSession(with: rebuilt, cached: session)
       if !Self.sessionContentMatches(merged, session) {
         session = merged
         cleanupStaleEntries()
-        await restoreNewlyAppearedConfiguredApps(excluding: knownAppIDs)
+        await restoreNewlyAppearedConfiguredApps(excluding: knownLifetimes)
         persistSessionSnapshot()
       }
       let refreshedDiagnostics = await backend.diagnosticsReport(

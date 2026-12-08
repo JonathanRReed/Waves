@@ -194,6 +194,7 @@ enum ProfileSaveResult: Equatable, Sendable {
   case noEligibleApps
   case noMixToSave
   case profileStillApplying
+  case tooManyProfiles(maximum: Int)
 
   var savedProfileID: UUID? {
     guard case .saved(let id) = self else { return nil }
@@ -218,6 +219,8 @@ enum ProfileSaveResult: Equatable, Sendable {
       "Waves isn't managing any app's sound yet. Change an app's volume, then save."
     case .profileStillApplying:
       "A profile is still being applied. Try again in a moment."
+    case .tooManyProfiles(let maximum):
+      "Waves keeps up to \(maximum) profiles. Delete one to save another."
     }
   }
 }

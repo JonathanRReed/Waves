@@ -546,7 +546,7 @@ func silentMaintenancePublishesDiagnosticSemanticChanges(field: String) async th
   )
 
   fixture.store.start()
-  await waitUntil { await fixture.backend.diagnosticsCallCount() > 0 }
+  await waitUntil { fixture.store.startupState == .running }
   #expect(await fixture.backend.recordedIntents().isEmpty)
 
   fixture.store.refresh(announce: false)
@@ -1657,6 +1657,81 @@ private func settleCallDetection(_ store: AppStore) async {
 @MainActor
 private func muteState(_ store: AppStore, _ appID: String) -> (isMuted: Bool, source: MuteSource)? {
   store.session.apps.first { $0.logicalID == appID }.map { ($0.isMuted, $0.muteSource) }
+}
+
+@MainActor
+@Test func aCallMuteWhoseReleaseFailedIsRetriedWhileNoCallIsActive() async {
+  let (fixture, monitor, clock) = makeMicrophoneCallFixture()
+  let store = fixture.store
+  monitor.captures = [callHelperCapture]
+  store.checkAutoPauseMusic()
+  await settleCallDetection(store)
+  #expect(muteState(store, "com.example.music")?.isMuted == true)
+
+  // The call ends, and the first unmute does not land.
+  await fixture.backend.failNextIntents(1)
+  monitor.emit([])
+  let hold = store.microphoneCall.endHoldTask
+  await clock.expire()
+  await hold?.value
+  await settleCallDetection(store)
+  #expect(muteState(store, "com.example.music")?.isMuted == true)
+
+  // A later pass with the call still over, such as the session refresh.
+  store.checkAutoPauseMusic()
+  await settleCallDetection(store)
+  #expect(muteState(store, "com.example.music")?.isMuted == false)
+  _ = await store.shutdown()
+}
+
+@MainActor
+@Test func aFailedManualUnmuteDuringACallLeavesTheMuteForTheCallToRelease() async {
+  let app = transactionTestApp(id: "automation.manual-unmute")
+  let fixture = makeTransactionFixture(
+    apps: [app], device: transactionTestDevice(), outcomes: [.applied, .failed]
+  )
+  await fixture.store.applyAutomaticConferencingTransition(isConferencingActive: true)
+
+  fixture.store.setMuted(false, for: fixture.store.session.apps[0])
+  await fixture.store.drainAppIntentTransactions()
+  #expect(fixture.store.session.apps.first?.isMuted == true)
+  #expect(fixture.store.session.apps.first?.muteSource == .autoConferencing)
+
+  await fixture.store.applyAutomaticConferencingTransition(isConferencingActive: false)
+  #expect(fixture.store.session.apps.first?.isMuted == false)
+  _ = await fixture.store.shutdown()
+}
+
+@MainActor
+@Test func anOutputSwitchDuringACallKeepsTheCallMute() async throws {
+  let app = transactionTestApp(id: "automation.device-switch", targetDeviceUID: nil)
+  let headphones = AudioDevice(id: "device.headphones", name: "Headphones", kind: .bluetooth)
+  let fixture = makeTransactionFixture(
+    apps: [app], device: transactionTestDevice(),
+    intent: PersistedAppAudioIntent(appID: app.logicalID, desiredVolume: 0.4),
+    extraOutputDevices: [headphones]
+  )
+  let store = fixture.store
+  store.deviceVolumePresets.saveVolumeSettings(
+    for: app.logicalID, deviceID: headphones.id,
+    settings: AppVolumeSettings(desiredVolume: 0.6, isMuted: false, volumeBoost: 1))
+  await store.applyAutomaticConferencingTransition(isConferencingActive: true)
+
+  await fixture.backend.replaceCurrentDevice(headphones)
+  store.handleDeviceChange()
+  await waitUntil {
+    store.currentDeviceID == headphones.id && store.lifecycleSnapshot.ownedOperationCount == 0
+  }
+  await store.drainAppIntentTransactions()
+  let restored = try #require(store.session.apps.first)
+  #expect(restored.desiredVolume == 0.6)
+  #expect(restored.isMuted)
+  #expect(restored.muteSource == .autoConferencing)
+
+  await store.applyAutomaticConferencingTransition(isConferencingActive: false)
+  #expect(store.session.apps.first?.isMuted == false)
+  #expect(store.preferences.appAudioIntents[app.logicalID]?.isMuted == false)
+  _ = await store.shutdown()
 }
 
 @MainActor
@@ -3683,6 +3758,10 @@ actor TransactionBackend: AudioControlBackend {
     muteLandsButIntentFailsAppIDs = appIDs
   }
 
+  func failNextIntents(_ count: Int) {
+    outcomes.insert(contentsOf: Array(repeating: .failed, count: count), at: 0)
+  }
+
   func suspendIntent(callNumber: Int) {
     suspendedIntentCallNumber = callNumber
   }
@@ -4148,7 +4227,7 @@ final class TransactionPreferencesStore: PreferencesPersisting, @unchecked Senda
     }
   }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 final class TransactionProfilesStore: ProfilesPersisting, @unchecked Sendable {
@@ -4182,7 +4261,7 @@ final class TransactionProfilesStore: ProfilesPersisting, @unchecked Sendable {
     value = profiles
   }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 
   func waitUntilFirstSaveIsSuspended() async {
     if lock.withLock({ firstSaveSuspended }) { return }
@@ -4218,7 +4297,7 @@ final class TransactionSessionStore: SessionPersisting, @unchecked Sendable {
     }
   }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 final class TransactionDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
@@ -4233,7 +4312,7 @@ final class TransactionDevicePresetsStore: DeviceVolumePresetsPersisting, @unche
     saveCount += 1
   }
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor

@@ -55,7 +55,10 @@ extension AppStore {
     //
     // The backend has already re-established managed routes before emitting the
     // event, so read the current snapshot rather than restoring again.
-    let previousDeviceID = currentDeviceID
+    // Compared with the device this pass last handled, not the one in
+    // `session`: a refresh or playback update can copy the new device into
+    // `session` before this pass runs.
+    let previousDeviceID = lastHandledOutputDeviceID
     // Merge cached-only fields (like the .autoConferencing muteSource tag,
     // which the backend never knows about) instead of reassigning wholesale
     // — a bare reassignment resets muteSource to .user, so auto-paused
@@ -63,6 +66,7 @@ extension AppStore {
     let backendSnapshot = await backend.currentSnapshot()
     guard !Task.isCancelled, startupState == .running else { return }
     session = mergedSession(with: backendSnapshot, cached: session)
+    lastHandledOutputDeviceID = currentDeviceID
     // Per-device preset restore additionally requires "Auto-restore device" —
     // it IS the auto-restore behavior for saved per-app volumes, so honoring
     // the per-device-presets toggle alone while ignoring the opt-out would
@@ -146,8 +150,15 @@ extension AppStore {
         includeDevicePreset: includeDevicePreset
       )
     else { return nil }
-    if isSoloMuted(app) {
-      overrides.isMuted = true
+    // A call or solo mute stays until it ends; a saved mute takes it over.
+    var releasesAutomaticMute = false
+    if isAutomaticMute(app) {
+      if overrides.isMuted == true {
+        releasesAutomaticMute = true
+      } else {
+        overrides.isMuted = true
+        overrides.muteSource = app.muteSource
+      }
     }
     let hasPreset =
       includeDevicePreset
@@ -160,7 +171,8 @@ extension AppStore {
       reason: hasPreset ? .devicePresetRestore : defaultReason,
       persistencePolicy: .none,
       feedbackPolicy: .none,
-      optimistic: false
+      optimistic: false,
+      releasesAutomaticMuteOnAcceptance: releasesAutomaticMute
     ).value
   }
 
@@ -204,8 +216,25 @@ extension AppStore {
     }
   }
 
-  func restoreNewlyAppearedConfiguredApps(excluding knownAppIDs: Set<String>) async {
-    let newAppIDs = session.apps.map(\.logicalID).filter { !knownAppIDs.contains($0) }
+  /// The process lifetime behind each row, so a refresh can tell an app that
+  /// relaunched under the same logical ID from one that kept running.
+  func knownProcessLifetimes() -> [String: AppProcessLifetimeIdentity?] {
+    Dictionary(
+      session.apps.map { ($0.logicalID, $0.runtimeIdentity?.lifetime) },
+      uniquingKeysWith: { first, _ in first }
+    )
+  }
+
+  /// Restores saved settings for apps that appeared since `known` was taken,
+  /// including an app that quit and came back before a refresh dropped its row.
+  func restoreNewlyAppearedConfiguredApps(
+    excluding known: [String: AppProcessLifetimeIdentity?]
+  ) async {
+    let newAppIDs = session.apps.compactMap { app -> String? in
+      guard let knownLifetime = known[app.logicalID] else { return app.logicalID }
+      guard let knownLifetime, let lifetime = app.runtimeIdentity?.lifetime else { return nil }
+      return knownLifetime == lifetime ? nil : app.logicalID
+    }
     guard !newAppIDs.isEmpty else { return }
     let includePreset =
       preferences.enablePerDeviceVolumePresets
