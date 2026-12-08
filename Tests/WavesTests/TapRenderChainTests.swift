@@ -241,3 +241,94 @@ private func makeController() throws -> PerAppTapController {
 
   #expect(output[0] < 0.5 * headroom * 1.2)
 }
+
+// MARK: - Output devices laid out unlike the stereo tap
+
+/// Renders `frames` frames of a stereo tap (left `left`, right `right`) into an
+/// output whose streams have `channelsPerStream` channels, as Core Audio hands
+/// them to the IO proc. Returns each stream's samples.
+private func renderStereo(
+  _ controller: PerAppTapController,
+  left: Float,
+  right: Float,
+  frames: Int,
+  into channelsPerStream: [Int]
+) -> [[Float]] {
+  var input = (0..<frames).flatMap { _ in [left, right] }
+  var streams = channelsPerStream.map { [Float](repeating: .nan, count: frames * $0) }
+  let outputList = AudioBufferList.allocate(maximumBuffers: streams.count)
+  defer { free(outputList.unsafeMutablePointer) }
+  for index in streams.indices {
+    let pointer = UnsafeMutablePointer<Float>.allocate(capacity: streams[index].count)
+    pointer.initialize(repeating: .nan, count: streams[index].count)
+    outputList[index] = AudioBuffer(
+      mNumberChannels: UInt32(channelsPerStream[index]),
+      mDataByteSize: UInt32(streams[index].count * MemoryLayout<Float>.size),
+      mData: pointer
+    )
+  }
+  input.withUnsafeMutableBytes { inputBytes in
+    var inputList = AudioBufferList(
+      mNumberBuffers: 1,
+      mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(inputBytes.count), mData: inputBytes.baseAddress)
+    )
+    controller.renderForTesting(input: &inputList, output: outputList.unsafeMutablePointer)
+  }
+  for index in streams.indices {
+    let pointer = outputList[index].mData!.assumingMemoryBound(to: Float.self)
+    streams[index] = Array(UnsafeBufferPointer(start: pointer, count: streams[index].count))
+    pointer.deallocate()
+  }
+  return streams
+}
+
+@Test func anAppPlaysOnAFourChannelInterfaceThroughItsStereoPair() throws {
+  let controller = try PerAppTapController.testingController(
+    appID: "test.four-channel", outputChannelsPerStream: [4])
+
+  let output = renderStereo(controller, left: 0.25, right: -0.5, frames: 32, into: [4])
+  #expect(output == [(0..<32).flatMap { _ in [Float(0.25), -0.5, 0, 0] }])
+  #expect(controller.consumeGeometryMismatch() == false)
+
+  // The user's level still applies.
+  controller.apply(volume: 0.5, volumeBoost: 1, muted: false)
+  _ = renderStereo(controller, left: 0.25, right: -0.5, frames: 32, into: [4])
+  _ = controller.takeLevels()
+  let quieter = renderStereo(controller, left: 0.25, right: -0.5, frames: 32, into: [4])
+  #expect(quieter == [(0..<32).flatMap { _ in [Float(0.125), -0.25, 0, 0] }])
+  #expect(abs(controller.takeLevels().peak - 0.25) < 1e-6)
+}
+
+@Test func anInterfaceWhoseSpeakersAreOnOutputsThreeAndFourPlaysThere() throws {
+  let controller = try PerAppTapController.testingController(
+    appID: "test.outputs-3-4", outputChannelsPerStream: [4], outputStereoChannels: [3, 4])
+
+  let output = renderStereo(controller, left: 0.25, right: -0.5, frames: 16, into: [4])
+  #expect(output == [(0..<16).flatMap { _ in [Float(0), 0, 0.25, -0.5] }])
+}
+
+@Test func aMonoOutputDevicePlaysBothChannels() throws {
+  let controller = try PerAppTapController.testingController(
+    appID: "test.mono", outputChannelsPerStream: [1])
+
+  let output = renderStereo(controller, left: 0.25, right: -0.5, frames: 16, into: [1])
+  #expect(output == [[Float](repeating: -0.125, count: 16)])
+}
+
+@Test func aDeviceWithTwoStereoStreamsPlaysOnTheFirst() throws {
+  let controller = try PerAppTapController.testingController(
+    appID: "test.two-streams", outputChannelsPerStream: [2, 2])
+
+  let output = renderStereo(controller, left: 0.25, right: -0.5, frames: 16, into: [2, 2])
+  #expect(output[0] == (0..<16).flatMap { _ in [Float(0.25), -0.5] })
+  #expect(output[1] == [Float](repeating: 0, count: 32))
+}
+
+@Test func anOutputThatChangesLayoutUnderARouteIsSilentAndReported() throws {
+  let controller = try PerAppTapController.testingController(
+    appID: "test.layout-change", outputChannelsPerStream: [4])
+
+  let output = renderStereo(controller, left: 0.25, right: -0.5, frames: 16, into: [6])
+  #expect(output == [[Float](repeating: 0, count: 96)])
+  #expect(controller.consumeGeometryMismatch())
+}

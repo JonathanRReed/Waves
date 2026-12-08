@@ -2,6 +2,7 @@
 
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <string.h>
 
 struct WavesAtomicTapRenderState {
   _Atomic(float) volume;
@@ -114,4 +115,121 @@ void WavesAtomicTapRenderStateFlagGeometryMismatch(WavesAtomicTapRenderState *st
 
 bool WavesAtomicTapRenderStateConsumeGeometryMismatch(WavesAtomicTapRenderState *state) {
   return atomic_exchange_explicit(&state->geometryMismatch, false, memory_order_acq_rel);
+}
+
+struct WavesOutputChannelMap {
+  uint32_t tapChannelCount;
+  uint32_t outputStreamCount;
+  uint32_t frameCapacity;
+  uint32_t frameCount;
+  uint32_t *outputChannelsPerStream;
+  // Per tap channel: the output stream and channel within it, and the gain.
+  uint32_t *destinationStream;
+  uint32_t *destinationChannel;
+  float *destinationGain;
+  float *samples;
+  AudioBufferList tapBuffers;
+};
+
+WavesOutputChannelMap *WavesOutputChannelMapCreate(
+    uint32_t tapChannelCount, const uint32_t *outputChannelsPerStream,
+    uint32_t outputStreamCount, const uint32_t *destinationChannels,
+    uint32_t frameCapacity) {
+  if (tapChannelCount == 0 || outputStreamCount == 0 || frameCapacity == 0) return NULL;
+  uint32_t totalOutputChannels = 0;
+  for (uint32_t stream = 0; stream < outputStreamCount; stream++) {
+    if (outputChannelsPerStream[stream] == 0) return NULL;
+    totalOutputChannels += outputChannelsPerStream[stream];
+  }
+  for (uint32_t channel = 0; channel < tapChannelCount; channel++) {
+    if (destinationChannels[channel] >= totalOutputChannels) return NULL;
+  }
+
+  WavesOutputChannelMap *map = calloc(1, sizeof(*map));
+  if (map == NULL) return NULL;
+  map->tapChannelCount = tapChannelCount;
+  map->outputStreamCount = outputStreamCount;
+  map->frameCapacity = frameCapacity;
+  map->outputChannelsPerStream = calloc(outputStreamCount, sizeof(uint32_t));
+  map->destinationStream = calloc(tapChannelCount, sizeof(uint32_t));
+  map->destinationChannel = calloc(tapChannelCount, sizeof(uint32_t));
+  map->destinationGain = calloc(tapChannelCount, sizeof(float));
+  map->samples = calloc((size_t)frameCapacity * tapChannelCount, sizeof(float));
+  if (map->outputChannelsPerStream == NULL || map->destinationStream == NULL ||
+      map->destinationChannel == NULL || map->destinationGain == NULL || map->samples == NULL) {
+    WavesOutputChannelMapDestroy(map);
+    return NULL;
+  }
+  memcpy(map->outputChannelsPerStream, outputChannelsPerStream, outputStreamCount * sizeof(uint32_t));
+
+  for (uint32_t channel = 0; channel < tapChannelCount; channel++) {
+    uint32_t sharing = 0;
+    for (uint32_t other = 0; other < tapChannelCount; other++) {
+      if (destinationChannels[other] == destinationChannels[channel]) sharing++;
+    }
+    map->destinationGain[channel] = 1.0f / (float)sharing;
+    uint32_t remaining = destinationChannels[channel];
+    uint32_t stream = 0;
+    while (remaining >= outputChannelsPerStream[stream]) {
+      remaining -= outputChannelsPerStream[stream];
+      stream++;
+    }
+    map->destinationStream[channel] = stream;
+    map->destinationChannel[channel] = remaining;
+  }
+
+  map->tapBuffers.mNumberBuffers = 1;
+  map->tapBuffers.mBuffers[0].mNumberChannels = tapChannelCount;
+  map->tapBuffers.mBuffers[0].mData = map->samples;
+  return map;
+}
+
+void WavesOutputChannelMapDestroy(WavesOutputChannelMap *map) {
+  if (map == NULL) return;
+  free(map->outputChannelsPerStream);
+  free(map->destinationStream);
+  free(map->destinationChannel);
+  free(map->destinationGain);
+  free(map->samples);
+  free(map);
+}
+
+AudioBufferList *WavesOutputChannelMapPrepare(WavesOutputChannelMap *map, const AudioBufferList *output) {
+  if (output == NULL || output->mNumberBuffers != map->outputStreamCount) return NULL;
+  uint32_t frameCount = 0;
+  for (uint32_t stream = 0; stream < map->outputStreamCount; stream++) {
+    const AudioBuffer *buffer = &output->mBuffers[stream];
+    uint32_t channels = map->outputChannelsPerStream[stream];
+    uint32_t frameBytes = channels * (uint32_t)sizeof(float);
+    if (buffer->mNumberChannels != channels || buffer->mData == NULL ||
+        buffer->mDataByteSize % frameBytes != 0) {
+      return NULL;
+    }
+    uint32_t frames = buffer->mDataByteSize / frameBytes;
+    if (stream == 0) {
+      frameCount = frames;
+    } else if (frames != frameCount) {
+      return NULL;
+    }
+  }
+  if (frameCount > map->frameCapacity) return NULL;
+  map->frameCount = frameCount;
+  map->tapBuffers.mBuffers[0].mDataByteSize = frameCount * map->tapChannelCount * (uint32_t)sizeof(float);
+  return &map->tapBuffers;
+}
+
+void WavesOutputChannelMapWrite(const WavesOutputChannelMap *map, AudioBufferList *output) {
+  for (uint32_t stream = 0; stream < map->outputStreamCount; stream++) {
+    memset(output->mBuffers[stream].mData, 0, output->mBuffers[stream].mDataByteSize);
+  }
+  const float *tap = map->samples;
+  for (uint32_t channel = 0; channel < map->tapChannelCount; channel++) {
+    uint32_t stride = map->outputChannelsPerStream[map->destinationStream[channel]];
+    float *destination = (float *)output->mBuffers[map->destinationStream[channel]].mData
+        + map->destinationChannel[channel];
+    float gain = map->destinationGain[channel];
+    for (uint32_t frame = 0; frame < map->frameCount; frame++) {
+      destination[frame * stride] += gain * tap[frame * map->tapChannelCount + channel];
+    }
+  }
 }

@@ -196,6 +196,9 @@ private final class BackendOwnedLifecycleFixture: @unchecked Sendable {
           appID: app.id,
           logicalID: app.logicalID,
           targetProcessObjectIDs: processObjectIDs,
+          // A loaded test runner can take longer than 20 ms to serve a queue,
+          // which would abandon the handoffs these cycles count on.
+          callbackQueueWaitLimit: .seconds(5),
           teardownNativeCalls: PerAppTapControllerTeardownNativeCalls(
             makeOriginalAudioAudible: { noErr },
             stopIOProc: { teardown.shouldFailStop ? -1 : noErr }

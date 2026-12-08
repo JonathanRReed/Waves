@@ -1886,7 +1886,8 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
         managedAudioEqualizerSettings: managedAudioEqualizerSettings,
         adaptiveGainDB: adaptiveGainDBByAppID[app.logicalID] ?? 0,
         audioFormatPlan: audioFormatPlan,
-        subDeviceInputStreamCount: subDeviceInputStreamCount
+        subDeviceInputStreamCount: subDeviceInputStreamCount,
+        outputStereoChannels: preferredStereoChannels(forDeviceUID: outputDeviceUID)
       )
       controller.ownerProcessLifetime = app.runtimeIdentity?.lifetime
 

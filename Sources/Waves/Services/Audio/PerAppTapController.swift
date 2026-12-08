@@ -1,6 +1,7 @@
 import AudioToolbox
 import Foundation
 import WavesAudioCore
+import WavesRealtimeSupport
 
 extension AudioObjectID {
   static let unknown = AudioObjectID(kAudioObjectUnknown)
@@ -63,6 +64,15 @@ final class PerAppTapController: @unchecked Sendable {
   /// Index of the first tap stream inside the aggregate's input buffer list.
   /// Written once in `start()` before the IO proc exists, read by the callback.
   private var tapInputStreamOffset = 0
+  /// The output device's channels that play the tap's left and right
+  /// (`kAudioDevicePropertyPreferredChannelsForStereo`, 1-based). Empty means
+  /// the first two.
+  private let outputStereoChannels: [UInt32]
+  /// Set when the output device's streams are not laid out like the tap's;
+  /// see `WavesOutputChannelMap`. Written in `start()` before the IO proc
+  /// starts, read by the callback, freed in `deinit`, which cannot run while
+  /// the IO proc still holds this controller.
+  private var outputChannelMap: OpaquePointer?
   private let testingIsActive: Bool
   private let disposeOnce = IdempotentCleanupResult()
   /// Whether this controller's tap is known to keep the app's own output
@@ -133,12 +143,16 @@ final class PerAppTapController: @unchecked Sendable {
     adaptiveGainDB: Float,
     audioFormatPlan: AudioFormatPlan,
     subDeviceInputStreamCount: Int = 0,
+    outputStereoChannels: [UInt32] = [],
+    callbackQueueWaitLimit: DispatchTimeInterval = .milliseconds(20),
     teardownNativeCalls: PerAppTapControllerTeardownNativeCalls? = nil,
     testingIsActive: Bool = false
   ) throws {
+    self.callbackQueueWaitLimit = callbackQueueWaitLimit
     self.appID = appID
     self.appName = appName
     self.subDeviceInputStreamCount = max(0, subDeviceInputStreamCount)
+    self.outputStereoChannels = outputStereoChannels
     self.targetProcessFamily = TargetProcessFamily(
       logicalID: logicalID,
       processObjectIDs: targetProcessObjectIDs,
@@ -193,6 +207,9 @@ final class PerAppTapController: @unchecked Sendable {
     targetProcessObjectIDs: [AudioObjectID] = [],
     volume: Float = 1,
     muted: Bool = false,
+    outputChannelsPerStream: [UInt32] = [2],
+    outputStereoChannels: [UInt32] = [],
+    callbackQueueWaitLimit: DispatchTimeInterval = .milliseconds(20),
     teardownNativeCalls: PerAppTapControllerTeardownNativeCalls? = nil
   ) throws -> PerAppTapController {
     let description = CATapDescription(stereoMixdownOfProcesses: [])
@@ -212,7 +229,7 @@ final class PerAppTapController: @unchecked Sendable {
     else {
       throw BackendError.managedRouteUnavailable("Could not make a test audio format.")
     }
-    return try PerAppTapController(
+    let controller = try PerAppTapController(
       appID: appID,
       appName: "Testing",
       logicalID: logicalID ?? appID,
@@ -227,9 +244,13 @@ final class PerAppTapController: @unchecked Sendable {
       managedAudioEqualizerSettings: GlobalEqualizerSettings(),
       adaptiveGainDB: 0,
       audioFormatPlan: format,
+      outputStereoChannels: outputStereoChannels,
+      callbackQueueWaitLimit: callbackQueueWaitLimit,
       teardownNativeCalls: teardownNativeCalls,
       testingIsActive: true
     )
+    controller.mapOutput(channelsPerStream: outputChannelsPerStream, frameCapacity: 4_096)
+    return controller
   }
 
   func flagGeometryMismatchForTesting() {
@@ -267,18 +288,10 @@ final class PerAppTapController: @unchecked Sendable {
     input: UnsafePointer<AudioBufferList>,
     output: UnsafeMutablePointer<AudioBufferList>
   ) {
-    let render = {
-      self.stateBox.markRenderTick()
-      guard self.validatesCallbackGeometry(input, outputData: output) else {
-        self.zeroOutput(output)
-        return
-      }
-      self.renderTappedAudio(input, to: output)
-    }
     if DispatchQueue.getSpecific(key: callbackQueueKey) == callbackQueueToken {
-      render()
+      render(input, to: output)
     } else {
-      callbackQueue.sync(execute: render)
+      callbackQueue.sync { self.render(input, to: output) }
     }
   }
 
@@ -361,7 +374,7 @@ final class PerAppTapController: @unchecked Sendable {
       if faded { break }
     }
     // Never faded: silence it at once, and go on only once that has landed.
-    if !faded, !silence(until: .now() + Self.callbackQueueWaitLimit, recordingMuteState: false) {
+    if !faded, !silence(until: .now() + callbackQueueWaitLimit, recordingMuteState: false) {
       return abandonHandoff()
     }
     // Silence is confirmed, and this cut is queued behind it before anything
@@ -380,7 +393,7 @@ final class PerAppTapController: @unchecked Sendable {
   /// control when it is free. A block normally runs within microseconds; a
   /// queue still busy after this long is treated as blocked, and the work
   /// that waited goes ahead without the answer (see each caller).
-  static let callbackQueueWaitLimit: DispatchTimeInterval = .milliseconds(20)
+  private let callbackQueueWaitLimit: DispatchTimeInterval
 
   /// The one definition of a silent renderer: the gain the render path will
   /// start its next buffer from is zero, and its target is muted, so that
@@ -395,7 +408,7 @@ final class PerAppTapController: @unchecked Sendable {
   /// `callbackQueueWaitLimit`.
   private func readRenderSilence() -> Bool? {
     let answer = LockedValue<Bool?>(nil)
-    let answered = onCallbackQueue(until: .now() + Self.callbackQueueWaitLimit) { [self] in
+    let answered = onCallbackQueue(until: .now() + callbackQueueWaitLimit) { [self] in
       answer.set(renderedMuteGain == 0 && stateBox.read().isMuted != 0)
     }
     return answered ? answer.get() : nil
@@ -414,7 +427,7 @@ final class PerAppTapController: @unchecked Sendable {
   func cutToSilence(until deadline: DispatchTime? = nil) -> Bool {
     wasCutForGood = true
     guard !isCutConfirmed else { return true }
-    isCutConfirmed = onCallbackQueue(until: deadline ?? .now() + Self.callbackQueueWaitLimit) { [self] in
+    isCutConfirmed = onCallbackQueue(until: deadline ?? .now() + callbackQueueWaitLimit) { [self] in
       isCutForGood = true
       let state = stateBox.read()
       stateBox.writeVolumeAndMute(volume: state.volume, volumeBoost: state.volumeBoost, muted: true)
@@ -564,25 +577,13 @@ final class PerAppTapController: @unchecked Sendable {
   func start() throws {
     var procID: AudioDeviceIOProcID?
 
-    // REALTIME_CALLBACK_AUDIT_BEGIN callback
     let status = AudioDeviceCreateIOProcIDWithBlock(
       &procID,
       aggregateDeviceID,
       callbackQueue
     ) { _, inputData, _, outOutputData, _ in
-      // First, unconditionally: this is what proves the route is still alive.
-      // Every path below can legitimately produce silence.
-      self.stateBox.markRenderTick()
-
-      guard self.validatesCallbackGeometry(inputData, outputData: outOutputData) else {
-        self.stateBox.flagGeometryMismatch()
-        self.zeroOutput(outOutputData)
-        return
-      }
-
-      self.renderTappedAudio(inputData, to: outOutputData)
+      self.render(inputData, to: outOutputData)
     }
-    // REALTIME_CALLBACK_AUDIT_END callback
 
     if status != noErr {
       if let procID {
@@ -608,9 +609,9 @@ final class PerAppTapController: @unchecked Sendable {
     }
 
     ioProcID = procID
-    let inputStreamCount = try streamCount(scope: kAudioObjectPropertyScopeInput)
+    let inputStreamCount = try channelsPerStream(scope: kAudioObjectPropertyScopeInput).count
     let layout = TapInputStreamLayout(
-      aggregateInputStreamCount: Int(inputStreamCount),
+      aggregateInputStreamCount: inputStreamCount,
       subDeviceInputStreamCount: subDeviceInputStreamCount,
       tapStreamCount: audioFormatPlan.isInterleaved ? 1 : audioFormatPlan.channelCount
     )
@@ -621,6 +622,10 @@ final class PerAppTapController: @unchecked Sendable {
       enabledStreamRange: layout.enabledStreamRange
     )
     try configureStreamUsage(for: procID, scope: kAudioObjectPropertyScopeOutput)
+    mapOutput(
+      channelsPerStream: try channelsPerStream(scope: kAudioObjectPropertyScopeOutput),
+      frameCapacity: maximumFramesPerCallback()
+    )
 
     let startStatus = AudioDeviceStart(aggregateDeviceID, procID)
     if startStatus != noErr {
@@ -651,7 +656,7 @@ final class PerAppTapController: @unchecked Sendable {
     scope: AudioObjectPropertyScope,
     enabledStreamRange: Range<Int>? = nil
   ) throws {
-    let streamCount = try streamCount(scope: scope)
+    let streamCount = UInt32(try channelsPerStream(scope: scope).count)
     guard streamCount > 0 else { return }
 
     var address = AudioObjectPropertyAddress(
@@ -705,7 +710,60 @@ final class PerAppTapController: @unchecked Sendable {
     }
   }
 
-  private func streamCount(scope: AudioObjectPropertyScope) throws -> UInt32 {
+  /// Lets the callback play the tap on an output device whose streams are
+  /// laid out differently, through its preferred stereo channels (both, for
+  /// a mono device). Leaves the map unset when the layouts already match, and
+  /// when the tap is not interleaved Float32 or `frameCapacity` is unknown:
+  /// the callback then reports any mismatch as before.
+  func mapOutput(channelsPerStream: [UInt32], frameCapacity: UInt32?) {
+    let tapChannels = UInt32(audioFormatPlan.channelCount)
+    let tapLayout = audioFormatPlan.isInterleaved ? [tapChannels] : Array(repeating: 1, count: Int(tapChannels))
+    guard channelsPerStream != tapLayout, audioFormatPlan.isInterleaved,
+      audioFormatPlan.sampleFormat == .float32, let frameCapacity, !channelsPerStream.isEmpty
+    else { return }
+    let destinations = Self.outputDestinations(
+      tapChannelCount: Int(tapChannels),
+      outputChannelCount: Int(channelsPerStream.reduce(0, +)),
+      preferredStereo: outputStereoChannels
+    )
+    outputChannelMap = channelsPerStream.withUnsafeBufferPointer { streams in
+      destinations.withUnsafeBufferPointer { destinations in
+        WavesOutputChannelMapCreate(
+          tapChannels, streams.baseAddress, UInt32(streams.count), destinations.baseAddress, frameCapacity)
+      }
+    }
+  }
+
+  /// For each tap channel, the 0-based output channel that plays it.
+  private static func outputDestinations(tapChannelCount: Int, outputChannelCount: Int, preferredStereo: [UInt32]) -> [UInt32] {
+    guard outputChannelCount > 1 else { return Array(repeating: 0, count: tapChannelCount) }
+    if tapChannelCount == 2, preferredStereo.count == 2,
+      preferredStereo.allSatisfy({ (1...UInt32(outputChannelCount)).contains($0) }),
+      preferredStereo[0] != preferredStereo[1]
+    {
+      return preferredStereo.map { $0 - 1 }
+    }
+    return (0..<tapChannelCount).map { UInt32(min($0, outputChannelCount - 1)) }
+  }
+
+  /// The largest buffer the aggregate can hand one callback, or nil if it
+  /// cannot be read.
+  private func maximumFramesPerCallback() -> UInt32? {
+    var address = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyBufferFrameSizeRange,
+      mScope: kAudioObjectPropertyScopeGlobal,
+      mElement: kAudioObjectPropertyElementMain
+    )
+    var range = AudioValueRange()
+    var size = UInt32(MemoryLayout<AudioValueRange>.size)
+    guard AudioObjectGetPropertyData(aggregateDeviceID, &address, 0, nil, &size, &range) == noErr,
+      size == UInt32(MemoryLayout<AudioValueRange>.size),
+      range.mMaximum.isFinite, range.mMaximum >= 1, range.mMaximum <= 1_048_576
+    else { return nil }
+    return UInt32(range.mMaximum)
+  }
+
+  private func channelsPerStream(scope: AudioObjectPropertyScope) throws -> [UInt32] {
     var address = AudioObjectPropertyAddress(
       mSelector: kAudioDevicePropertyStreamConfiguration,
       mScope: scope,
@@ -756,12 +814,13 @@ final class PerAppTapController: @unchecked Sendable {
     }
 
     let bytes = UnsafeRawBufferPointer(start: bufferListPointer, count: Int(dataSize))
-    guard let count = NativeAudioStreamConfigurationPlan.streamCount(in: bytes) else {
+    guard NativeAudioStreamConfigurationPlan.streamCount(in: bytes) != nil else {
       throw BackendError.managedRouteUnavailable(
         "Stream configuration for \(appName) returned inconsistent native data."
       )
     }
-    return count
+    return UnsafeMutableAudioBufferListPointer(bufferListPointer.assumingMemoryBound(to: AudioBufferList.self))
+      .map(\.mNumberChannels)
   }
 
   /// Retries a parked controller's teardown. Its renderer was cut for good
@@ -872,7 +931,7 @@ final class PerAppTapController: @unchecked Sendable {
   /// IO proc without the callback queue and destroys the tap once the
   /// queue has drained.
   func releaseHold(_ kind: DisposalKind, until deadline: DispatchTime? = nil) -> DisposalResult {
-    let deadline = deadline ?? .now() + Self.callbackQueueWaitLimit
+    let deadline = deadline ?? .now() + callbackQueueWaitLimit
     switch kind {
     case .retirement:
       cutToSilence(until: deadline)
@@ -978,7 +1037,7 @@ final class PerAppTapController: @unchecked Sendable {
       stateBox.setInactive()
       didStartIOProc = false
       // Wait out a callback already running, so nothing below frees state it uses.
-      guard onCallbackQueue(until: .now() + Self.callbackQueueWaitLimit, {}) else { return finish() }
+      guard onCallbackQueue(until: .now() + callbackQueueWaitLimit, {}) else { return finish() }
       // The cut was queued ahead of that block, so it has landed too.
       isCutConfirmed = true
 
@@ -1049,7 +1108,37 @@ final class PerAppTapController: @unchecked Sendable {
   deinit {
     isDeinitializing = true
     _ = dispose(.forcedRelease)
+    WavesOutputChannelMapDestroy(outputChannelMap)
   }
+
+  // REALTIME_CALLBACK_AUDIT_BEGIN callback
+  private func render(
+    _ inputData: UnsafePointer<AudioBufferList>?,
+    to outOutputData: UnsafeMutablePointer<AudioBufferList>
+  ) {
+    // First, unconditionally: this is what proves the route is still alive.
+    // Every path below can legitimately produce silence.
+    stateBox.markRenderTick()
+
+    // An output laid out unlike the tap is rendered in the tap's layout first.
+    let tapLayoutOutput: UnsafeMutablePointer<AudioBufferList>?
+    if let outputChannelMap {
+      tapLayoutOutput = WavesOutputChannelMapPrepare(outputChannelMap, outOutputData)
+    } else {
+      tapLayoutOutput = outOutputData
+    }
+    guard let tapLayoutOutput, validatesCallbackGeometry(inputData, outputData: tapLayoutOutput) else {
+      stateBox.flagGeometryMismatch()
+      zeroOutput(outOutputData)
+      return
+    }
+
+    renderTappedAudio(inputData, to: tapLayoutOutput)
+    if let outputChannelMap {
+      WavesOutputChannelMapWrite(outputChannelMap, outOutputData)
+    }
+  }
+  // REALTIME_CALLBACK_AUDIT_END callback
 
   // REALTIME_CALLBACK_AUDIT_BEGIN validatesCallbackGeometry
   private func validatesCallbackGeometry(

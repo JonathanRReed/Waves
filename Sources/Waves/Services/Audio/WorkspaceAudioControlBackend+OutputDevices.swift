@@ -172,6 +172,13 @@ extension WorkspaceAudioControlBackend {
     return OutputDeviceInventory.inputStreamCount(deviceID)
   }
 
+  func preferredStereoChannels(forDeviceUID uid: String) -> [UInt32] {
+    guard let deviceID = allDeviceIDs().first(where: { OutputDeviceInventory.deviceUID($0) == uid }) else {
+      return []
+    }
+    return OutputDeviceInventory.preferredStereoChannels(deviceID)
+  }
+
   func allDeviceIDs() -> [AudioObjectID] {
     OutputDeviceInventory.allDeviceIDs { message in
       logger.warning("\(message, privacy: .public)")
