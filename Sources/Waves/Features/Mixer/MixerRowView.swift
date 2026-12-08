@@ -250,168 +250,72 @@ struct MixerRouteControlPolicy: Equatable, Sendable {
 struct MixerRowView: View {
   @Environment(AppStore.self) private var store
   @Environment(\.wavesTheme) private var theme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.colorSchemeContrast) private var contrast
   let app: AudioApp
-  @State private var animateMuteChange = false
+  var isSelected = false
+  var showsSeparator = true
   @State private var isHovering = false
+  @FocusState private var focusedTool: Tool?
+
+  private enum Tool: Hashable { case equalizer, boost }
+
+  private static let iconSize: CGFloat = 30
+  private static let spacing: CGFloat = 12
+  /// Fixed, so every slider starts at the same place.
+  private static let identityWidth: CGFloat = 168
+  private static let textIndent = iconSize + spacing
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      HStack(spacing: 10) {
-        AppIconView(app: app)
+    let block = MixerRowBlock(
+      app: app, isExcluded: isExcluded, outputIDs: Set(store.availableDevices.map(\.id)))
 
-        VStack(alignment: .leading, spacing: 1) {
-          HStack(spacing: 6) {
-            Text(app.displayName)
-              .font(.callout.weight(.medium))
-              .lineLimit(1)
-
-            if app.isPinned {
-              Image(systemName: "pin.fill")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Pinned")
-            }
-
-            if isExcluded {
-              Text("Excluded")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 1)
-                .background(.secondary.opacity(0.15), in: Capsule())
-                .accessibilityLabel("Excluded from Waves")
-            }
-          }
-
-          HStack(spacing: 6) {
-            Text(subtitle)
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-
-            // Hide the managed/live route chip for excluded apps — Waves isn't
-            // controlling them, so showing a route state would be misleading.
-            if !isExcluded {
-              RoutingStateIndicator(app: app)
-              if routePolicy.offersRecovery {
-                RouteRecoveryButton(app: app, compact: false)
-              }
-              AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
-            }
-          }
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: Self.spacing) {
+        AppIconView(app: app, size: Self.iconSize)
+        identity(block: block)
+          .frame(width: Self.identityWidth, alignment: .leading)
+        if let block {
+          BlockedRowContent(app: app, block: block)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+          volumeControls
         }
-        .frame(minWidth: 150, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
-
-        Spacer(minLength: 10)
-
-        TaperedVolumeSlider(app: app, semantics: volumeSemantics)
-          .frame(minWidth: 150, idealWidth: 210, maxWidth: 250)
-
-        Text("\(Int((app.desiredVolume * 100).rounded()))%")
-          .font(.caption.monospacedDigit().weight(.medium))
-          .foregroundStyle(.secondary)
-          .lineLimit(1)
-          .minimumScaleFactor(0.7)
-          .frame(width: 40, alignment: .trailing)
-          .contentTransition(.numericText())
-          .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: app.desiredVolume)
-          .accessibilityHidden(true)
-
-        BoostMenu(app: app, compact: false)
-          .disabled(!boostSemantics.isEnabled)
-
-        Button {
-          store.focusEqualizer(for: app)
-        } label: {
-          Image(systemName: "slider.horizontal.3")
-            .foregroundStyle(theme.accentOrSecondary(equalizerIsEnabled))
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.wavesIcon)
-        .help(equalizerSemantics.help)
-        .accessibilityLabel(equalizerSemantics.label)
-        .accessibilityValue(equalizerSemantics.value ?? "")
-        .accessibilityHint(equalizerSemantics.hint)
-        .accessibilitySortPriority(equalizerSemantics.sortPriority)
-        .disabled(!equalizerSemantics.isEnabled)
-
-        Button {
-          store.setMuted(!app.isMuted, for: app)
-          if !reduceMotion { animateMuteChange.toggle() }
-        } label: {
-          Image(systemName: app.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-            // Morph the speaker ⇄ slash glyph instead of hard-cutting; the bounce
-            // below is the trigger accent. Falls back to a plain swap under Reduce
-            // Motion (the button's accessibilityLabel still announces the change).
-            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace.downUp))
-            .symbolEffect(.bounce, value: animateMuteChange)
-            // A comfortable, stable tap target around the small glyph.
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.wavesIcon)
-        .help(muteSemantics.help)
-        .accessibilityLabel(muteSemantics.label)
-        .accessibilityValue(muteSemantics.value ?? "")
-        .accessibilityHint(muteSemantics.hint)
-        .accessibilitySortPriority(muteSemantics.sortPriority)
-        .sensoryFeedback(.selection, trigger: app.isMuted)
-        .disabled(!muteSemantics.isEnabled)
-
-        // The same items as the row's context menu, for anyone who does not
-        // think to right-click.
-        Menu {
-          MixerRowContextMenuItems(app: app, opensMainWindow: false)
-        } label: {
-          Image(systemName: "ellipsis")
-            .frame(width: 28, height: 28)
-            .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        // Secondary, not cyan: a column of accent dots beside the mute
-        // buttons would spend the signal color on chrome.
-        .tint(Color.secondary)
-        .fixedSize()
-        .wavesHoverHighlight()
-        .help(MixerRowAccessibility.moreActionsHelp)
-        .accessibilityLabel(MixerRowAccessibility.moreActionsLabel(for: app))
+        moreMenu
       }
-      // Dim excluded rows, but lift the floor under Increase Contrast so the
-      // already-secondary text doesn't fall below a legible ratio.
-      .opacity(isExcluded ? (contrast == .increased ? 0.85 : 0.55) : 1)
+      .frame(minHeight: 52)
 
-      // A permanently-unroutable app's explanation is summarized once above
-      // the list (see UnroutableAppsBanner) instead of repeated verbatim on
-      // every such row — the Error chip above is still enough context here.
-      // Genuine (possibly transient) route errors keep their inline reason.
-      if app.routingState == .error, !app.hasNoAudioCapability, let notes = app.notes {
+      // A failed route keeps its controls, since using one tries again, and
+      // says what went wrong underneath.
+      if block == nil, app.routingState == .error, let notes = app.notes {
         Text(notes)
-          .font(.caption)
+          .font(.subheadline)
           .foregroundStyle(.secondary)
-          .padding(.leading, 40)
+          .fixedSize(horizontal: false, vertical: true)
+          .padding(.leading, Self.textIndent)
+          .padding(.bottom, 8)
       }
     }
-    .padding(.vertical, 5)
+    .padding(.horizontal, 8)
     .contentShape(Rectangle())
-    // A quiet hover highlight so pointing at a row reads as interactive — the
-    // native list feel — without shifting layout (background, not scale).
+    // The row draws its own selection, so its text must not turn white.
+    .environment(\.backgroundProminence, .standard)
+    .background(TableSelectionRemover().accessibilityHidden(true))
     .background(
-      RoundedRectangle(cornerRadius: WavesDesign.chipCornerRadius, style: .continuous)
-        .fill(isHovering ? theme.selectionFill : Color.clear)
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .fill(Color.primary.opacity(isSelected ? 0.08 : isHovering ? 0.045 : 0))
+        .strokeBorder(
+          Color.primary.opacity(isSelected && contrast == .increased ? 0.6 : 0), lineWidth: 1)
     )
-    .onHover { isHovering = $0 }
-    .animation(reduceMotion ? nil : .smooth(duration: 0.15), value: isHovering)
-    // Quiet cyan level meter on managed/live rows, fed by the store's
-    // visibility-gated live-level poll. Overlay so it never shifts layout.
-    .overlay(alignment: .bottomLeading) {
-      if showsLevelMeter {
-        RowLevelMeterHost(appID: app.logicalID)
+    .overlay(alignment: .bottom) {
+      if showsSeparator, !isSelected, !isHovering {
+        Rectangle()
+          .fill(theme.hairline(increasedContrast: contrast == .increased))
+          .frame(height: 1)
+          .padding(.leading, 8 + Self.textIndent)
+          .padding(.trailing, 8)
       }
     }
+    .onHover { isHovering = $0 }
     .contextMenu {
       MixerRowContextMenuItems(app: app, opensMainWindow: false)
     }
@@ -422,9 +326,8 @@ struct MixerRowView: View {
     }
     .overlay {
       if store.guidedMixerTourTargetApp?.logicalID == app.logicalID {
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
           .strokeBorder(theme.accent, lineWidth: 2)
-          .padding(-5)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
       }
@@ -437,31 +340,175 @@ struct MixerRowView: View {
     }
   }
 
+  // MARK: Name and what is unusual about it
+
+  private func identity(block: MixerRowBlock?) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 6) {
+        Text(app.displayName)
+          .font(.body)
+          .foregroundStyle(isProminent ? Color.primary : Color.primary.opacity(0.8))
+          .lineLimit(1)
+          .help(app.displayName)
+          .accessibilityLabel(app.isPinned ? "\(app.displayName), pinned" : app.displayName)
+        if block == nil {
+          RowActivityDot(app: app)
+        }
+      }
+      if block == nil {
+        RowDetailLine(app: app)
+      }
+    }
+  }
+
+  /// Playing apps read brighter than quiet ones. Increase Contrast keeps every
+  /// row at full strength.
+  private var isProminent: Bool { contrast == .increased || store.isLive(app) }
+
+  // MARK: Controls
+
+  @ViewBuilder
+  private var volumeControls: some View {
+    AppVolumeSlider(app: app, semantics: semantics(for: .volume))
+      .frame(minWidth: 140, maxWidth: .infinity)
+
+    Text("\(Int((app.desiredVolume * 100).rounded()))%")
+      .font(.callout.monospacedDigit())
+      .foregroundStyle(isProminent ? Color.primary.opacity(0.85) : Color.secondary)
+      .lineLimit(1)
+      .frame(width: 38, alignment: .trailing)
+      .accessibilityHidden(true)
+
+    muteButton
+
+    // Always laid out and only faded in, so the slider never changes length
+    // under the pointer and VoiceOver and keyboard can always reach them.
+    HStack(spacing: 4) {
+      equalizerButton
+      boostMenu
+    }
+    .opacity(isHovering || isSelected || focusedTool != nil ? 1 : 0)
+  }
+
+  private var muteButton: some View {
+    let semantics = semantics(for: .mute)
+    return Button {
+      if NSEvent.modifierFlags.contains(.option) {
+        store.toggleSolo(for: app)
+      } else {
+        store.setMuted(!app.isMuted, for: app)
+      }
+    } label: {
+      Label(
+        semantics.label,
+        systemImage: app.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
+      )
+      .labelStyle(.iconOnly)
+      .foregroundStyle(
+        app.isMuted ? Color.orange : isProminent ? Color.primary.opacity(0.85) : Color.secondary
+      )
+      .frame(width: 22, height: 22)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .wavesHoverHighlight()
+    .help(muteHelp(semantics.help))
+    .accessibilityLabel(semantics.label)
+    .accessibilityValue(semantics.value ?? "")
+    .accessibilityHint(semantics.hint)
+    .accessibilitySortPriority(semantics.sortPriority)
+    .sensoryFeedback(.selection, trigger: app.isMuted)
+    .disabled(!semantics.isEnabled)
+  }
+
+  private func muteHelp(_ base: String) -> String {
+    guard MixerRouteControlPolicy(app: app).allowsAudioControl else { return base }
+    let sentence = base.hasSuffix(".") ? base : base + "."
+    return store.soloAppID == app.logicalID
+      ? "\(sentence) ⌥-click to bring the other apps back."
+      : "\(sentence) ⌥-click to hear only \(app.displayName)."
+  }
+
+  private var equalizerButton: some View {
+    let semantics = semantics(for: .equalizer)
+    return Button {
+      store.focusEqualizer(for: app)
+    } label: {
+      ToolSlot {
+        Label(semantics.label, systemImage: "slider.horizontal.3").labelStyle(.iconOnly)
+      }
+    }
+    .buttonStyle(.plain)
+    .focused($focusedTool, equals: .equalizer)
+    .help(semantics.help)
+    .accessibilityLabel(semantics.label)
+    .accessibilityValue(semantics.value ?? "")
+    .accessibilityHint(semantics.hint)
+    .accessibilitySortPriority(semantics.sortPriority)
+    .disabled(!semantics.isEnabled)
+  }
+
+  private var boostMenu: some View {
+    let semantics = semantics(for: .boost)
+    return Menu {
+      BoostMenuItems(app: app)
+    } label: {
+      ToolSlot { Text("\(Int(app.volumeBoost))×").monospacedDigit() }
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .focused($focusedTool, equals: .boost)
+    .help(semantics.help)
+    .accessibilityLabel(semantics.label)
+    .accessibilityValue(semantics.value ?? "")
+    .accessibilityHint(semantics.hint)
+    .accessibilitySortPriority(semantics.sortPriority)
+    .disabled(!semantics.isEnabled)
+  }
+
+  // The same items as the row's context menu, for anyone who does not think to
+  // right-click.
+  private var moreMenu: some View {
+    Menu {
+      MixerRowContextMenuItems(app: app, opensMainWindow: false)
+    } label: {
+      Label(MixerRowAccessibility.moreActionsLabel(for: app), systemImage: "ellipsis")
+        .labelStyle(.iconOnly)
+        .foregroundStyle(.secondary)
+        .frame(width: 22, height: 22)
+        .contentShape(Rectangle())
+    }
+    .menuStyle(.button)
+    .buttonStyle(.plain)
+    .menuIndicator(.hidden)
+    .fixedSize()
+    .wavesHoverHighlight()
+    .help(MixerRowAccessibility.moreActionsHelp)
+    .accessibilityLabel(MixerRowAccessibility.moreActionsLabel(for: app))
+  }
+
   private var isExcluded: Bool { store.isExcluded(app) }
-  private var equalizerIsEnabled: Bool { store.equalizerSettings(for: app).isEnabled }
-  private var routePolicy: MixerRouteControlPolicy { MixerRouteControlPolicy(app: app) }
-  private var volumeSemantics: MixerControlAccessibilitySemantics {
-    accessibilitySemantics(for: .volume)
-  }
-  private var boostSemantics: MixerControlAccessibilitySemantics {
-    accessibilitySemantics(for: .boost)
-  }
-  private var equalizerSemantics: MixerControlAccessibilitySemantics {
-    accessibilitySemantics(for: .equalizer)
-  }
-  private var muteSemantics: MixerControlAccessibilitySemantics {
-    accessibilitySemantics(for: .mute)
-  }
+
   private var accessibilityActions: [MixerRowAccessibilityAction] {
-    MixerRowAccessibility.actions(
+    var actions = MixerRowAccessibility.actions(
       app: app,
       isExcluded: isExcluded,
       onPin: { store.togglePinned(app) },
       onExclusionChange: { store.setExcluded($0, for: app) }
     )
+    if !isExcluded, MixerRouteControlPolicy(app: app).allowsAudioControl {
+      actions.append(
+        MixerRowAccessibilityAction(
+          name: store.soloAppID == app.logicalID ? "End solo" : "Hear only this app",
+          perform: { store.toggleSolo(for: app) }
+        ))
+    }
+    return actions
   }
 
-  private func accessibilitySemantics(
+  private func semantics(
     for control: MixerRowAccessibilityControl
   ) -> MixerControlAccessibilitySemantics {
     MixerRowAccessibility.semantics(
@@ -469,38 +516,297 @@ struct MixerRowView: View {
       app: app,
       isExcluded: isExcluded,
       isRecovering: store.isRecovering,
-      equalizerIsEnabled: equalizerIsEnabled
+      equalizerIsEnabled: control == .equalizer && store.equalizerSettings(for: app).isEnabled
     )
   }
+}
 
-  private var showsLevelMeter: Bool {
-    !app.isMuted && !isExcluded && (app.routingState == .managed || app.routingState == .live)
+/// SwiftUI's List cannot turn off its selection drawing. The table keeps
+/// selection and arrow keys; only the full-width band goes.
+private struct TableSelectionRemover: NSViewRepresentable {
+  final class Probe: NSView {
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      removeSelectionDrawing()
+    }
+
+    func removeSelectionDrawing() {
+      let table = sequence(first: superview, next: { $0?.superview })
+        .lazy.compactMap { $0 as? NSTableView }.first
+      if let table, table.selectionHighlightStyle != .none {
+        table.selectionHighlightStyle = .none
+      }
+    }
   }
 
-  private var subtitle: String {
-    var parts: [String] = []
+  func makeNSView(context _: Context) -> Probe { Probe() }
 
-    // Use the linger set (not isLive) so a row that just went quiet keeps
-    // reading "Playing audio" for the linger window instead of flickering to
-    // "Frontmost app" / "Running app" while it's still sitting in the Live
-    // list — and so this body does not re-run on every level tick.
-    if store.isLingeringLive(app) {
-      parts.append("Playing audio")
-    } else if app.isActive {
-      parts.append("Frontmost app")
+  func updateNSView(_ view: Probe, context _: Context) {
+    view.removeSelectionDrawing()
+  }
+}
+
+/// The fill behind the equalizer and boost controls.
+private struct ToolSlot<Label: View>: View {
+  @Environment(\.isEnabled) private var isEnabled
+  @ViewBuilder let label: Label
+
+  var body: some View {
+    label
+      .font(.callout.weight(.medium))
+      .foregroundStyle(Color.primary.opacity(isEnabled ? 0.85 : 0.35))
+      .frame(width: 28, height: 22)
+      .background(Color.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 5))
+      .contentShape(Rectangle())
+  }
+}
+
+/// A dot while the app is playing, then a ring for the minute after it stops.
+private struct RowActivityDot: View {
+  @Environment(AppStore.self) private var store
+  let app: AudioApp
+
+  var body: some View {
+    let color = Color(nsColor: AppColorStore.shared.color(for: app.bundleID))
+    if store.isLive(app), !app.isMuted {
+      Circle()
+        .fill(color)
+        .frame(width: 6, height: 6)
+        .accessibilityLabel("Playing")
+    } else if let stopped = store.lastAudibleDate(for: app) {
+      TimelineView(.explicit([stopped, stopped.addingTimeInterval(RowDetailLine.recentWindow)])) {
+        context in
+        if context.date.timeIntervalSince(stopped) < RowDetailLine.recentWindow {
+          Circle()
+            .strokeBorder(color, lineWidth: 1.2)
+            .frame(width: 7, height: 7)
+            .accessibilityHidden(true)
+        }
+      }
+    }
+  }
+}
+
+/// The one line under the name. Empty for an app that is simply running.
+private struct RowDetailLine: View {
+  /// How long "Played 8s ago" stays.
+  static let recentWindow: TimeInterval = 60
+
+  @Environment(AppStore.self) private var store
+  @Environment(\.wavesTheme) private var theme
+  let app: AudioApp
+
+  var body: some View {
+    HStack(spacing: 5) {
+      status
+      if app.targetDeviceUID != nil {
+        let output = store.targetDevice(for: app)?.name ?? "Custom output"
+        RowTag(output).help("Plays to \(output)")
+      }
+      if app.routeHealthContext == .waveLinkBridge {
+        RowTag("Wave Link")
+          .help(RouteHealthPresentation(app: app).help)
+      }
+      if store.equalizerSettings(for: app).isEnabled {
+        RowTag("EQ").fixedSize()
+      }
+      if app.volumeBoost > 1 {
+        RowTag("\(Int(app.volumeBoost))×").fixedSize()
+      }
+      AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
+    }
+    .font(.subheadline)
+    .lineLimit(1)
+  }
+
+  @ViewBuilder
+  private var status: some View {
+    if store.isConnecting(app) {
+      HStack(spacing: 4) {
+        Image(systemName: "arrow.triangle.2.circlepath")
+          .imageScale(.small)
+          .foregroundStyle(theme.accent)
+          .accessibilityHidden(true)
+        Text("Connecting").foregroundStyle(.secondary)
+      }
+    } else if app.isMuted {
+      Text(mutedReason)
+        .foregroundStyle(warningText)
+        .fixedSize()
+    } else if store.soloAppID == app.logicalID {
+      linkButton("End solo", systemImage: "ear") { store.endSolo() }
+        .help("Bring back the apps solo muted")
+    } else if app.routingState == .error {
+      Text("Couldn't connect")
+        .foregroundStyle(warningText)
+    } else if store.microphoneCall.isActive, store.microphoneCall.appIDs.contains(app.logicalID) {
+      Text("In a call").foregroundStyle(.secondary)
+    } else if let previous = store.volumeUndoTarget(for: app) {
+      linkButton(
+        "Back to \(Int((previous * 100).rounded()))%", systemImage: "arrow.uturn.backward"
+      ) { store.undoVolumeChange(for: app) }
+    } else if let stopped = store.lastAudibleDate(for: app) {
+      TimelineView(
+        .explicit((1...Int(Self.recentWindow)).map { stopped.addingTimeInterval(Double($0)) })
+      ) { context in
+        let seconds = max(1, Int(context.date.timeIntervalSince(stopped)))
+        if TimeInterval(seconds) < Self.recentWindow {
+          Text("Played \(seconds)s ago")
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
+      }
+    }
+  }
+
+  /// Orange that stays readable as small text on a light window.
+  private var warningText: Color {
+    theme.colorScheme == .dark ? .orange : Color(red: 0.66, green: 0.31, blue: 0)
+  }
+
+  private var mutedReason: String {
+    if app.muteSource == .autoConferencing { return "Muted for call" }
+    if store.isSoloMuted(app) { return "Muted by solo" }
+    return "Muted"
+  }
+
+  private func linkButton(
+    _ title: String, systemImage: String, action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      HStack(spacing: 3) {
+        Image(systemName: systemImage).imageScale(.small)
+        Text(title).monospacedDigit()
+      }
+      .foregroundStyle(theme.accent)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .fixedSize()
+  }
+}
+
+/// Something about this app that differs from normal.
+private struct RowTag: View {
+  @Environment(\.wavesTheme) private var theme
+  @Environment(\.colorSchemeContrast) private var contrast
+  let text: String
+
+  init(_ text: String) { self.text = text }
+
+  var body: some View {
+    Text(text)
+      .font(.caption2.weight(.medium))
+      .foregroundStyle(theme.accent)
+      .lineLimit(1)
+      .padding(.horizontal, 5)
+      .padding(.vertical, 1)
+      .background(theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))
+      .overlay {
+        if contrast == .increased {
+          RoundedRectangle(cornerRadius: 4).strokeBorder(theme.accent, lineWidth: 1)
+        }
+      }
+  }
+}
+
+/// A sentence where the slider would be, with the one thing that fixes it.
+private struct BlockedRowContent: View {
+  @Environment(AppStore.self) private var store
+  let app: AudioApp
+  let block: MixerRowBlock
+
+  var body: some View {
+    HStack(spacing: 10) {
+      if block == .reconnecting {
+        Image(systemName: "arrow.triangle.2.circlepath")
+          .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
+      }
+      Text(block.sentence(for: app))
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .lineLimit(2)
+        .fixedSize(horizontal: false, vertical: true)
+        .help(MixerRouteControlPolicy(app: app).controlHint)
+      Spacer(minLength: 0)
+      remedy
+        .controlSize(.small)
+        .fixedSize()
+    }
+  }
+
+  @ViewBuilder
+  private var remedy: some View {
+    switch block {
+    case .excluded:
+      Button("Manage with Waves") { store.setExcluded(false, for: app) }
+    case .outputMissing:
+      Menu("Choose Output") {
+        OutputDeviceMenuItems(app: app)
+      }
+      .accessibilityLabel("Choose output for \(app.displayName)")
+    case .recoveryStopped:
+      RouteRecoveryButton(app: app, compact: false)
+    case .noAudio:
+      Button("Exclude") { store.setExcluded(true, for: app) }
+        .accessibilityLabel("Exclude \(app.displayName) from Waves")
+    case .heldSilent, .routedByWaveLink, .waveLinkMix, .reconnecting:
+      EmptyView()
+    }
+  }
+}
+
+private struct BoostMenuItems: View {
+  @Environment(AppStore.self) private var store
+  let app: AudioApp
+
+  var body: some View {
+    ForEach([1, 2, 3, 4] as [Float], id: \.self) { boost in
+      Button {
+        store.setVolumeBoost(boost, for: app)
+      } label: {
+        if boost == app.volumeBoost {
+          Label("\(Int(boost))x", systemImage: "checkmark")
+        } else {
+          Text("\(Int(boost))x")
+        }
+      }
+    }
+  }
+}
+
+private struct OutputDeviceMenuItems: View {
+  @Environment(AppStore.self) private var store
+  let app: AudioApp
+
+  var body: some View {
+    Button {
+      store.setOutputDevice(nil, for: app)
+    } label: {
+      if app.targetDeviceUID == nil {
+        Label("System Default", systemImage: "checkmark")
+      } else {
+        Text("System Default")
+      }
     }
 
-    if app.category != .unknown, app.category != .system {
-      parts.append(app.category.displayName)
-    } else if parts.isEmpty {
-      parts.append("Running app")
+    Divider()
+    if store.availableDevices.isEmpty {
+      Text("No output devices found")
+    } else {
+      ForEach(store.availableDevices) { device in
+        Button {
+          store.setOutputDevice(device, for: app)
+        } label: {
+          if app.targetDeviceUID == device.id {
+            Label(device.name, systemImage: "checkmark")
+          } else {
+            Text(device.name)
+          }
+        }
+      }
     }
-
-    if app.targetDeviceUID != nil {
-      parts.append("→ \(store.targetDevice(for: app)?.name ?? "Custom output")")
-    }
-
-    return parts.joined(separator: ", ")
   }
 }
 
@@ -567,8 +873,6 @@ struct MixerRowContextMenuItems: View {
   let app: AudioApp
   let opensMainWindow: Bool
 
-  private let boostOptions: [Float] = [1, 2, 3, 4]
-
   private var isExcluded: Bool { store.isExcluded(app) }
   private var routePolicy: MixerRouteControlPolicy { MixerRouteControlPolicy(app: app) }
 
@@ -588,19 +892,15 @@ struct MixerRowContextMenuItems: View {
       store.togglePinned(app)
     }
 
+    if !isExcluded, routePolicy.allowsAudioControl {
+      Button(store.soloAppID == app.logicalID ? "End Solo" : "Hear Only This App") {
+        store.toggleSolo(for: app)
+      }
+    }
+
     if !isExcluded, routePolicy.allowsDSPControl {
       Menu("Boost") {
-        ForEach(boostOptions, id: \.self) { boost in
-          Button {
-            store.setVolumeBoost(boost, for: app)
-          } label: {
-            if boost == app.volumeBoost {
-              Label("\(Int(boost))x", systemImage: "checkmark")
-            } else {
-              Text("\(Int(boost))x")
-            }
-          }
-        }
+        BoostMenuItems(app: app)
       }
 
       Button(opensMainWindow ? "Open Equalizer in Waves…" : "Equalizer") {
@@ -612,39 +912,17 @@ struct MixerRowContextMenuItems: View {
       }
 
       Menu(MixerRowAccessibility.outputDeviceMenuLabel) {
-        Button {
-          store.setOutputDevice(nil, for: app)
-        } label: {
-          if app.targetDeviceUID == nil {
-            Label("System Default", systemImage: "checkmark")
-          } else {
-            Text("System Default")
-          }
-        }
-
-        if store.availableDevices.isEmpty {
-          Divider()
-          Text("No output devices found")
-            .accessibilityLabel("No output devices found")
-        } else {
-          Divider()
-          ForEach(store.availableDevices) { device in
-            Button {
-              store.setOutputDevice(device, for: app)
-            } label: {
-              if app.targetDeviceUID == device.id {
-                Label(device.name, systemImage: "checkmark")
-              } else {
-                Text(device.name)
-              }
-            }
-          }
-        }
+        OutputDeviceMenuItems(app: app)
       }
       .onAppear {
         store.refreshOutputDevices()
       }
+    }
 
+    if !isExcluded, store.hasSavedLevelForCurrentOutput(app) {
+      Button("Forget Saved Level for This Output") {
+        store.forgetSavedLevelForCurrentOutput(app)
+      }
     }
 
     if !isExcluded, routePolicy.allowsAudioControl {
@@ -676,6 +954,18 @@ struct MixerRowContextMenuItems: View {
   }
 }
 
+private struct RecoveryButtonStyle: ViewModifier {
+  let compact: Bool
+
+  func body(content: Content) -> some View {
+    if compact {
+      content.buttonStyle(.borderless)
+    } else {
+      content.buttonStyle(.bordered)
+    }
+  }
+}
+
 struct RouteRecoveryButton: View {
   @Environment(AppStore.self) private var store
   let app: AudioApp
@@ -695,10 +985,10 @@ struct RouteRecoveryButton: View {
         Image(systemName: "arrow.clockwise")
           .frame(width: 18, height: 18)
       } else {
-        Label(MixerRowAccessibility.recoveryVisibleLabel, systemImage: "arrow.clockwise")
+        Text(MixerRowAccessibility.recoveryVisibleLabel)
       }
     }
-    .buttonStyle(.borderless)
+    .modifier(RecoveryButtonStyle(compact: compact))
     .controlSize(.small)
     .disabled(!semantics.isEnabled)
     .help(semantics.help)
@@ -736,63 +1026,6 @@ struct RouteRecoveryButton: View {
   }
 }
 
-private struct BoostMenu: View {
-  @Environment(AppStore.self) private var store
-  @Environment(\.wavesTheme) private var theme
-  let app: AudioApp
-  let compact: Bool
-
-  private let boostOptions: [Float] = [1, 2, 3, 4]
-
-  private var semantics: MixerControlAccessibilitySemantics {
-    MixerRowAccessibility.semantics(
-      for: .boost,
-      app: app,
-      isExcluded: store.isExcluded(app),
-      isRecovering: store.isRecovering
-    )
-  }
-
-  var body: some View {
-    Menu {
-      ForEach(boostOptions, id: \.self) { boost in
-        Button {
-          store.setVolumeBoost(boost, for: app)
-        } label: {
-          if boost == app.volumeBoost {
-            Label("\(Int(boost))x", systemImage: "checkmark")
-          } else {
-            Text("\(Int(boost))x")
-          }
-        }
-      }
-    } label: {
-      // Boost reads as a status signal: quiet at the 1× default, cyan + bold once
-      // the app is actually boosted, so a glance finds the boosted rows.
-      Text("\(Int(app.volumeBoost))x")
-        .font(.caption.monospacedDigit().weight(isBoosted ? .semibold : (compact ? .regular : .medium)))
-        .foregroundStyle(theme.accentOrTertiary(isBoosted))
-        .lineLimit(1)
-        .minimumScaleFactor(0.7)
-        // Match the adjacent mute/pin buttons' 22pt minimum compact tap target —
-        // a bare Text label only hit-tests its glyph bounds, which sat well under
-        // HIG's ~22pt floor and made this an easy mis-click next to the mute
-        // button. The frame (not just the text) is what's clickable here.
-        .frame(width: compact ? 34 : 38, height: 22)
-        .contentShape(Rectangle())
-    }
-    .menuStyle(.borderlessButton)
-    .wavesHoverHighlight()
-    .help(semantics.help)
-    .accessibilityLabel(semantics.label)
-    .accessibilityValue(semantics.value ?? "")
-    .accessibilityHint(semantics.hint)
-    .accessibilitySortPriority(semantics.sortPriority)
-  }
-
-  private var isBoosted: Bool { app.volumeBoost > 1 }
-}
-
 private extension RouteHealthPresentation.Tone {
   func indicatorColor(accent: Color) -> Color {
     switch self {
@@ -805,56 +1038,8 @@ private extension RouteHealthPresentation.Tone {
   }
 }
 
-private struct RoutingStateIndicator: View {
-  @Environment(\.colorSchemeContrast) private var contrast
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.wavesTheme) private var theme
-  let app: AudioApp
-
-  @ViewBuilder
-  var body: some View {
-    HStack(spacing: 4) {
-      Image(systemName: presentation.symbolName)
-        .font(.system(size: 9, weight: .semibold))
-        .foregroundStyle(color)
-        .frame(width: 10)
-        .symbolEffect(
-          .variableColor.iterative,
-          isActive: app.routingState == .live && !reduceMotion
-        )
-
-      Text(presentation.title)
-        .font(.caption2.weight(.medium))
-        .foregroundStyle(color)
-        .lineLimit(1)
-    }
-    .padding(.horizontal, 6)
-    .padding(.vertical, 2)
-    .background(color.opacity(backgroundOpacity), in: Capsule())
-    .overlay {
-      if contrast == .increased {
-        Capsule().strokeBorder(color, lineWidth: 1)
-      }
-    }
-    .help(Text(presentation.help))
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(presentation.accessibilityLabel))
-    .accessibilityValue(Text(presentation.accessibilityValue))
-    .accessibilityHint(Text(presentation.help))
-  }
-
-  private var presentation: RouteHealthPresentation { RouteHealthPresentation(app: app) }
-  private var color: Color { presentation.tone.indicatorColor(accent: theme.accent) }
-
-  private var backgroundOpacity: Double {
-    if contrast == .increased { return 0.28 }
-    return presentation.tone == .neutral ? 0.08 : 0.12
-  }
-}
-
 struct RoutingStateDot: View {
   @Environment(\.wavesTheme) private var theme
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let app: AudioApp
 
   var body: some View {
@@ -862,8 +1047,6 @@ struct RoutingStateDot: View {
       .font(.caption2.weight(.semibold))
       .foregroundStyle(color)
       .frame(width: 12, height: 12)
-      // Match the main window: a live source's waveform shimmers while playing.
-      .symbolEffect(.variableColor.iterative, isActive: app.routingState == .live && !reduceMotion)
       .help(Text(presentation.help))
       .accessibilityLabel(Text(presentation.accessibilityLabel))
       .accessibilityValue(Text(presentation.accessibilityValue))
@@ -876,6 +1059,7 @@ struct RoutingStateDot: View {
 
 struct AppIconView: View {
   let app: AudioApp
+  var size: CGFloat = 28
 
   var body: some View {
     Group {
@@ -883,13 +1067,13 @@ struct AppIconView: View {
         Image(nsImage: icon)
           .resizable()
           .scaledToFit()
-          .frame(width: 28, height: 28)
+          .frame(width: size, height: size)
           .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
       } else {
         Image(systemName: app.iconName ?? "app")
           .font(.callout)
           .foregroundStyle(.secondary)
-          .frame(width: 28, height: 28)
+          .frame(width: size, height: size)
           .background(.tertiary.opacity(0.28), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
       }
     }

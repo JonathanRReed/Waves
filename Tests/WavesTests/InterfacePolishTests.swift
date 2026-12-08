@@ -195,25 +195,6 @@ private func observeLiveLists(_ store: AppStore) -> ObservationFlag {
 // MARK: - Row and menu-bar polish
 
 @MainActor
-@Test func mainWindowRowHasAVisibleMoreMenuBesideBoost() async throws {
-  let app = polishApp()
-  let fixture = try await makePolishFixture(apps: [app])
-  defer { fixture.cleanup() }
-  let surface = PolishHostedSurface(
-    rootView: MixerRowView(app: app).environment(fixture.store).frame(width: 760),
-    size: NSSize(width: 760, height: 80)
-  )
-  defer { surface.close() }
-
-  let menus = surface.views(of: NSPopUpButton.self)
-  // Boost shows its value as a title; More is the icon-only one.
-  #expect(menus.map(\.title).contains("1x"))
-  #expect(menus.contains { $0.title.isEmpty })
-  #expect(MixerRowAccessibility.moreActionsLabel(for: app) == "More actions for Polish Player")
-  #expect(MenuBarRowAccessibility.moreActionsLabel(for: app) == MixerRowAccessibility.moreActionsLabel(for: app))
-}
-
-@MainActor
 @Test func menuBarStatusIconKeepsOneWidthInEveryState() {
   let statuses: [AppStore.MenuBarStatus] = [.setup, .playing, .muted, .idle]
   let sizes = statuses.map { MenuBarStatusIcon.image(for: $0).size }
@@ -366,16 +347,6 @@ func polishApp(
     notes: notes,
     volumeBoost: boost
   )
-}
-
-// MARK: - Exclude All
-
-@Test func excludingOneUnroutableAppIsImmediateButSeveralAsksFirst() {
-  #expect(UnroutableAppsBanner.asksBeforeExcluding(count: 1) == false)
-  #expect(UnroutableAppsBanner.asksBeforeExcluding(count: 2))
-  #expect(UnroutableAppsBanner.asksBeforeExcluding(count: 12))
-  #expect(UnroutableAppsBanner.confirmationTitle(count: 3) == "Exclude 3 apps from Waves?")
-  #expect(UnroutableAppsBanner.confirmationButton(count: 3) == "Exclude 3 Apps")
 }
 
 // MARK: - Report a Problem
