@@ -36,6 +36,11 @@ public protocol AudioControlBackend: AnyObject, Sendable {
   /// per-device volume presets.
   nonisolated var deviceChangeEvents: AsyncStream<Void> { get }
 
+  /// Emits when an app starts or stops playing and the backend has already
+  /// updated its snapshot, so observers can read `currentSnapshot()` instead
+  /// of waiting for the next full refresh.
+  nonisolated var outputActivityEvents: AsyncStream<Void> { get }
+
   /// Tears down managed routes for one exact live process lifetime. Mutable
   /// bundle identifiers and reusable PIDs are not teardown authority.
   /// `clearMuteState` must be true only for an explicit exclusion; app
@@ -84,6 +89,8 @@ public protocol AudioControlBackend: AnyObject, Sendable {
 }
 
 public extension AudioControlBackend {
+  nonisolated var outputActivityEvents: AsyncStream<Void> { AsyncStream { $0.finish() } }
+
   func waveLinkBridgeStatus() async -> WaveLinkBridgeStatus? { nil }
 
   func probeWaveLinkBridge() async -> WaveLinkBridgeStatus? { nil }
@@ -161,13 +168,22 @@ private extension Array where Element == AudioApp {
   }
 }
 
+/// Linear amplitudes (0...1). A managed app's values are the loudest since the
+/// previous poll, so a short peak between polls is not lost.
 public struct AudioLevels: Hashable, Sendable {
+  /// What the user hears from the app: after its EQ, volume, boost and
+  /// Adaptive Mix.
   public var peak: Float
   public var rms: Float
+  /// What the app sends before the volume slider (after its EQ). A meter drawn
+  /// inside the slider's track fills `sliderPosition * normalize(sourcePeak)`,
+  /// so it never runs past the knob and does not count the slider twice.
+  public var sourcePeak: Float
 
-  public init(peak: Float, rms: Float) {
+  public init(peak: Float, rms: Float, sourcePeak: Float = 0) {
     self.peak = peak
     self.rms = rms
+    self.sourcePeak = sourcePeak
   }
 }
 

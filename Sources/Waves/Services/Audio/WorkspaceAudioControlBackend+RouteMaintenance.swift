@@ -239,8 +239,6 @@ extension WorkspaceAudioControlBackend {
     }
     markRouteError(at: index, error: outcome)
     snapshot.apps[index].appliedVolume = nil
-    snapshot.apps[index].peakLevel = 0
-    snapshot.apps[index].rmsLevel = 0
     let app = snapshot.apps[index]
     failOpenReleases[app.logicalID] = FailOpenRelease(
       context: makeRepairContext(for: app),
@@ -301,8 +299,6 @@ extension WorkspaceAudioControlBackend {
       if app.isHeldSilentByWaves {
         apps[index].notes = Self.heldSilentNote(for: app)
         apps[index].appliedVolume = nil
-        apps[index].peakLevel = 0
-        apps[index].rmsLevel = 0
         // A row another router holds keeps its own state, so the router's
         // release can still hand it back; only the note changes.
         if app.routeHealthContext == nil {
@@ -453,7 +449,7 @@ extension WorkspaceAudioControlBackend {
     levelUpdateTask?.cancel()
     levelUpdateTask = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(nanoseconds: 250_000_000)  // 0.25 seconds (optimized from 0.1s)
+        try? await Task.sleep(nanoseconds: 250_000_000)
         await self?.updateAudioLevels()
       }
     }
@@ -553,8 +549,6 @@ extension WorkspaceAudioControlBackend {
             )
             snapshot.apps[index].routeHealthContext = .geometryRecoveryExhausted
             snapshot.apps[index].appliedVolume = nil
-            snapshot.apps[index].peakLevel = 0
-            snapshot.apps[index].rmsLevel = 0
             publishRouteHolds()
             refreshGlobalRouteHealth(latestError: recovery.exhaustedDetail)
             snapshot.updatedAt = .now
@@ -581,25 +575,11 @@ extension WorkspaceAudioControlBackend {
         continue
       }
 
-      let (peak, rms) = controller.getCurrentLevels()
-
       if let index = appIndexMap[appID] ?? snapshot.apps.firstIndex(where: { $0.id == appID }) {
         let app = snapshot.apps[index]
-        // A muted or volume-0 app emits silence, so its meters must read zero even
-        // if the controller's last render cycle left a stale non-zero level (e.g.
-        // the controller is gone, or a short-circuit branch raced the poll).
-        // Only an EXPLICIT zero applied volume forces silence: a nil appliedVolume
-        // means "unknown", not "muted" (e.g. an app first enrolled via the Boost
-        // menu has a managed route but no assigned appliedVolume), and must not
-        // zero its meters.
+        // Only an explicit zero counts: a nil appliedVolume means unknown (an
+        // app first enrolled from the Boost menu), not silent.
         let isVolumeZero = app.appliedVolume.map { $0 == 0 } ?? false
-        if app.isMuted || isVolumeZero {
-          snapshot.apps[index].peakLevel = 0
-          snapshot.apps[index].rmsLevel = 0
-        } else {
-          snapshot.apps[index].peakLevel = peak
-          snapshot.apps[index].rmsLevel = rms
-        }
 
         // A controller's target objects disappear whenever the source app quits,
         // which is exactly when this check runs — so the tally absorbs those
@@ -910,8 +890,6 @@ extension WorkspaceAudioControlBackend {
               markRouteError(at: currentIndex, error: exhaustion)
               snapshot.apps[currentIndex].routeHealthContext = .geometryRecoveryExhausted
               snapshot.apps[currentIndex].appliedVolume = nil
-              snapshot.apps[currentIndex].peakLevel = 0
-              snapshot.apps[currentIndex].rmsLevel = 0
               publishRouteHolds()
             }
             lastError = exhaustion.localizedDescription

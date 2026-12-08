@@ -510,7 +510,14 @@ extension AppStore {
     guard startupState == .running else { return }
     guard sessionMaintenanceTask == nil else { return }
     sessionMaintenanceStartCount += 1
+    let outputActivity = backend.outputActivityEvents
     sessionMaintenanceTask = Task { @MainActor [weak self] in
+      let activityTask = Task { @MainActor [weak self] in
+        for await _ in outputActivity {
+          await self?.applyOutputActivity()
+        }
+      }
+      defer { activityTask.cancel() }
       guard let self else { return }
       while !Task.isCancelled {
         try? await Task.sleep(for: self.sessionMaintenanceInterval)
@@ -567,6 +574,24 @@ extension AppStore {
     } catch {
       logger.debug("Silent session refresh failed: \(error.localizedDescription)")
     }
+  }
+
+  /// Takes the backend's play and stop updates between full refreshes, so a
+  /// row lights up when its app starts playing rather than up to 8 s later.
+  /// Skipped while a refresh or a drag owns the session; the next event or
+  /// refresh catches up.
+  func applyOutputActivity() async {
+    guard startupState == .running,
+      !isRefreshing,
+      !isRecovering,
+      !isLoading,
+      !isRunningSessionMaintenance,
+      !appIntentCoordinator.hasPendingVolumeTargets()
+    else { return }
+    let merged = mergedSession(with: await backend.currentSnapshot(), cached: session)
+    guard startupState == .running, !Self.sessionContentMatches(merged, session) else { return }
+    session = merged
+    refreshLiveLinger()
   }
 
   private static func sessionContentMatches(

@@ -181,12 +181,7 @@ final class PerAppTapController: @unchecked Sendable {
       volume: Self.sanitizedVolume(volume),
       volumeBoost: Self.sanitizedBoost(volumeBoost),
       isMuted: muted ? 1 : 0,
-      isActive: 1,
-      peakLevel: 0,
-      rmsLevel: 0,
-      analysisRMS: 0,
-      voiceBandEnergy: 0,
-      renderTick: 0
+      isActive: 1
     )
     self.stateBox = TapRenderStateBox(initialState: initialState)
     self.callbackQueue.setSpecific(key: callbackQueueKey, value: callbackQueueToken)
@@ -544,8 +539,10 @@ final class PerAppTapController: @unchecked Sendable {
     }
   }
 
-  func getCurrentLevels() -> (peak: Float, rms: Float) {
-    stateBox.readLevels()
+  /// The loudest levels since the previous call. The backend's level read is
+  /// the only caller.
+  func takeLevels() -> AudioLevels {
+    stateBox.takeLevels()
   }
 
   /// Monotonic count of IO render callbacks. A value that has not moved since
@@ -1107,15 +1104,16 @@ final class PerAppTapController: @unchecked Sendable {
   // REALTIME_CALLBACK_AUDIT_BEGIN renderTappedAudio
   /// The chain, in order: EQ headroom, the per-app and managed-audio EQs, the
   /// adaptive analysis, then volume x boost x adaptive gain as one ramped gain
-  /// with the only float clamp. Analysis reads the signal before the user's
-  /// fader; the level meter reads the final output, which is what they hear.
+  /// with the only float clamp. Analysis and the source meter read the signal
+  /// before the user's fader; the level meter reads the final output, which is
+  /// what they hear.
   private func renderTappedAudio(
     _ inputData: UnsafePointer<AudioBufferList>?,
     to outputData: UnsafeMutablePointer<AudioBufferList>
   ) {
     let state = stateBox.read()
     guard state.isActive != 0, let inputData else {
-      stateBox.writeLevels(peakLevel: 0, rmsLevel: 0, analysisRMS: 0, voiceBandEnergy: 0)
+      stateBox.clearLevels()
       zeroOutput(outputData)
       return
     }
@@ -1160,7 +1158,7 @@ final class PerAppTapController: @unchecked Sendable {
       ? Int((abs(muteEnd - muteStart) * muteRampFrameCount).rounded(.up))
       : frameCount
     guard outputGainStart != 0 || outputGainEnd != 0 else {
-      stateBox.writeLevels(peakLevel: 0, rmsLevel: 0, analysisRMS: 0, voiceBandEnergy: 0)
+      stateBox.clearLevels()
       zeroOutput(outputData)
       return
     }
@@ -1173,6 +1171,7 @@ final class PerAppTapController: @unchecked Sendable {
       || headroomStart != 1 || headroomEnd != 1
       || !equalizerDSP.isBypassed || !managedAudioEqualizerDSP.isBypassed
 
+    var sourcePeak: Float = 0
     var analysisSum: Float = 0
     var analysisSampleCount: UInt32 = 0
     var voiceEnergySum: Float = 0
@@ -1235,14 +1234,15 @@ final class PerAppTapController: @unchecked Sendable {
         channelOffset: currentChannelOffset
       )
 
+      let (preFaderPeak, preFaderSum, preFaderSamples) = TapDSP.levels(
+        from: outputPointer,
+        byteCount: copyByteCount,
+        format: sampleFormat
+      )
+      sourcePeak = max(sourcePeak, preFaderPeak)
       // Adaptive analysis observes the user's EQ but neither their fader nor
       // its own correction, so it can neither undo the fader nor chase itself.
       if analyzes {
-        let (_, preFaderSum, preFaderSamples) = TapDSP.levels(
-          from: outputPointer,
-          byteCount: copyByteCount,
-          format: sampleFormat
-        )
         analysisSum += preFaderSum
         analysisSampleCount += preFaderSamples
         let voice = voiceBandAnalyzer.analyze(
@@ -1281,9 +1281,10 @@ final class PerAppTapController: @unchecked Sendable {
       voiceSampleCount > 0
       ? voiceEnergySum / Float(voiceSampleCount)
       : 0
-    stateBox.writeLevels(
-      peakLevel: finalPeak,
-      rmsLevel: TapDSP.rms(sum: finalSum, sampleCount: finalSampleCount),
+    stateBox.holdLevels(
+      peak: finalPeak,
+      rms: TapDSP.rms(sum: finalSum, sampleCount: finalSampleCount),
+      sourcePeak: sourcePeak,
       analysisRMS: TapDSP.rms(sum: analysisSum, sampleCount: analysisSampleCount),
       voiceBandEnergy: voiceBandEnergy.isFinite ? voiceBandEnergy : 0
     )

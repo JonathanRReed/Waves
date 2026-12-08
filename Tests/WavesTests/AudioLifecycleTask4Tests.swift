@@ -65,27 +65,20 @@ import WavesAudioCore
 
 @Test func callbackRenderStateUsesPreallocatedAtomicValuesAndCoalescesGeometryRecovery() {
   let state = TapRenderStateBox(
-    initialState: TapRenderState(
-      volume: 0.5,
-      volumeBoost: 2,
-      isMuted: 0,
-      isActive: 1,
-      peakLevel: 0,
-      rmsLevel: 0,
-      analysisRMS: 0,
-      voiceBandEnergy: 0,
-      renderTick: 0
-    )
+    initialState: TapRenderState(volume: 0.5, volumeBoost: 2, isMuted: 0, isActive: 1)
   )
 
   state.markRenderTick()
-  state.writeLevels(peakLevel: 0.8, rmsLevel: 0.4, analysisRMS: 0.3, voiceBandEnergy: 0.2)
+  state.holdLevels(peak: 0.8, rms: 0.4, sourcePeak: 0.9, analysisRMS: 0.3, voiceBandEnergy: 0.2)
+  state.holdLevels(peak: 0.2, rms: 0.1, sourcePeak: 0.3, analysisRMS: 0.1, voiceBandEnergy: 0.1)
   state.flagGeometryMismatch()
   state.flagGeometryMismatch()
   state.setInactive()
 
-  #expect(state.read().renderTick == 1)
-  #expect(state.read().peakLevel == 0.8)
+  #expect(state.readRenderTick() == 1)
+  #expect(state.takeLevels() == AudioLevels(peak: 0.8, rms: 0.4, sourcePeak: 0.9))
+  #expect(state.takeLevels() == AudioLevels(peak: 0, rms: 0, sourcePeak: 0))
+  #expect(state.readAdaptiveAnalysis() == AdaptiveAnalysisLevels(rms: 0.1, voiceBandEnergy: 0.1))
   #expect(state.read().isActive == 0)
   #expect(state.consumeGeometryMismatch())
   #expect(!state.consumeGeometryMismatch())
