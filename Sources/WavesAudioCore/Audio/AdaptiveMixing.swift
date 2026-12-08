@@ -733,7 +733,9 @@ public final class VoiceBandEnergyAnalyzer {
   public let channelCount: Int
   private let highPassAlpha: Double
   private let lowPassAlpha: Double
-  private var states: [ChannelState]
+  // A buffer rather than an array: `analyze` runs on the realtime thread,
+  // where writing a class's array element costs Swift runtime calls.
+  private let states: UnsafeMutablePointer<ChannelState>
 
   public init(sampleRate: Double, channelCount: Int) {
     self.sampleRate = sampleRate.isFinite && sampleRate > 0 ? sampleRate : 48_000
@@ -743,13 +745,16 @@ public final class VoiceBandEnergyAnalyzer {
     let lowPassRC = 1 / (2 * Double.pi * 4_000)
     self.highPassAlpha = highPassRC / (highPassRC + timeStep)
     self.lowPassAlpha = timeStep / (lowPassRC + timeStep)
-    self.states = Array(repeating: ChannelState(), count: self.channelCount)
+    self.states = .allocate(capacity: self.channelCount)
+    states.initialize(repeating: ChannelState(), count: self.channelCount)
+  }
+
+  deinit {
+    states.deallocate()
   }
 
   public func reset() {
-    for index in states.indices {
-      states[index] = ChannelState()
-    }
+    states.update(repeating: ChannelState(), count: channelCount)
   }
 
   public func analyze(
