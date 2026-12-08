@@ -3,72 +3,52 @@ import WavesAudioCore
 
 struct ProfileSettingsView: View {
   @Environment(AppStore.self) private var store
-  // Presenting the same ProfileEditorSheet MainWindowView's sidebar "+"/"Edit
-  // Profile…" use. This pane used to only hint at using that sidebar instead
-  // of offering the action itself.
   @State private var editorContext: ProfileEditorContext?
 
   var body: some View {
+    let canApplyAtStartup = store.profiles.contains(where: \.carriesLevels)
     SettingsForm {
-      Section {
-        Picker(
-          "Apply at startup",
-          selection: Binding(
-            get: { store.preferences.defaultProfileID },
-            set: { id in
-              store.setDefaultProfile(id.flatMap { id in store.profiles.first { $0.id == id } })
-            }
-          )
+      SettingsSection(title: "Startup") {
+        SettingsRow(
+          title: "Apply at startup",
+          note: canApplyAtStartup ? nil : "Save a profile with levels to pick one here."
         ) {
-          Text("None").tag(UUID?.none)
-          ForEach(store.profiles.filter(\.carriesLevels)) { profile in
-            Text(profile.name).tag(UUID?.some(profile.id))
+          Picker(
+            "Apply at startup",
+            selection: Binding(
+              get: { store.preferences.defaultProfileID },
+              set: { id in
+                store.setDefaultProfile(id.flatMap { id in store.profiles.first { $0.id == id } })
+              }
+            )
+          ) {
+            Text("None").tag(UUID?.none)
+            ForEach(store.profiles.filter(\.carriesLevels)) { profile in
+              Text(profile.name).tag(UUID?.some(profile.id))
+            }
           }
+          .labelsHidden()
+          .fixedSize()
+          .disabled(!canApplyAtStartup)
         }
-        .disabled(!store.profiles.contains(where: \.carriesLevels))
-      } header: {
-        Text("Startup")
-      } footer: {
-        SettingsFooter(
-          store.profiles.contains(where: \.carriesLevels)
-            ? "Waves applies this profile's saved levels every time it starts, so your baseline mix is always in place."
-            : "Save a profile with captured levels first, then pick it here to have Waves apply it at startup."
-        )
       }
 
-      Section {
+      SettingsSection(
+        title: "Profiles",
+        note: "Reset Mix in the main window puts levels back after you apply a profile."
+      ) {
         if store.profiles.isEmpty {
-          Text("No profiles yet. Create one here, or import one.")
-            .foregroundStyle(.secondary)
-        } else {
-          ForEach(store.profiles) { profile in
-            ProfileRow(profile: profile, onEdit: { presentEditProfile(profile) })
-          }
+          SettingsNote("No profiles yet.")
+            .settingsRow()
         }
-      } header: {
-        HStack {
-          Text("Profiles")
-          Spacer()
-          Button {
-            presentNewProfile()
-          } label: {
-            Label("New Profile", systemImage: "plus")
-          }
-          .buttonStyle(.borderless)
-          .textCase(nil)
-
-          Button {
-            store.importProfiles()
-          } label: {
-            Label("Import", systemImage: "square.and.arrow.down")
-          }
-          .buttonStyle(.borderless)
-          .textCase(nil)
+        ForEach(store.profiles) { profile in
+          ProfileRow(profile: profile, onEdit: { presentEditProfile(profile) })
         }
-      } footer: {
-        SettingsFooter(
-          "A profile is a group of apps, optionally with saved levels. Apply one before a meeting or a game, then use Reset Mix in the main window to put everything back."
-        )
+        HStack(spacing: 8) {
+          Button("New Profile…") { presentNewProfile() }
+          Button("Import…") { store.importProfiles() }
+        }
+        .settingsRow()
       }
     }
     .sheet(item: $editorContext) { context in
@@ -78,8 +58,6 @@ struct ProfileSettingsView: View {
   }
 
   private func presentNewProfile() {
-    // Mirrors MainWindowView.presentNewProfile: seed with whatever is
-    // currently playing, the most common starting set.
     editorContext = ProfileEditorContext(
       profile: nil, preselectedAppIDs: store.liveApps.map(\.logicalID))
   }
@@ -91,46 +69,25 @@ struct ProfileSettingsView: View {
 
 private struct ProfileRow: View {
   @Environment(AppStore.self) private var store
-  @Environment(\.wavesTheme) private var theme
   let profile: Profile
   let onEdit: () -> Void
-  // Deleting a profile discards a hand-tuned captured mix with no undo, so the
-  // one-click borderless button (right beside Export) asks first.
+  // Deleting discards a hand-tuned mix with no undo, so it asks first.
   @State private var confirmingDelete = false
 
   var body: some View {
-    HStack(spacing: 10) {
-      Image(
-        systemName: profile.carriesLevels
-          ? "slider.horizontal.below.square.filled.and.square" : "square.grid.2x2"
-      )
-      .foregroundStyle(theme.accent)
-      .frame(width: 22)
-
-      VStack(alignment: .leading, spacing: 2) {
-        Text(profile.name)
-        Text(detail)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-      }
-
-      Spacer()
-
+    SettingsRow(title: profile.name, note: detail) {
       Button("Edit…") { onEdit() }
         .buttonStyle(.borderless)
-        .controlSize(.small)
         .accessibilityLabel("Edit profile \(profile.name)")
 
-      Button("Export") { store.exportProfile(profile) }
+      Button("Export…") { store.exportProfile(profile) }
         .buttonStyle(.borderless)
-        .controlSize(.small)
         .accessibilityLabel("Export profile \(profile.name)")
 
       Button("Delete…", role: .destructive) {
         confirmingDelete = true
       }
       .buttonStyle(.borderless)
-      .controlSize(.small)
       .accessibilityLabel("Delete profile \(profile.name)")
       .confirmationDialog(
         "Delete “\(profile.name)”?",
@@ -154,9 +111,9 @@ private struct ProfileRow: View {
   private var detail: String {
     let count = profile.entries.count
     let noun = count == 1 ? "app" : "apps"
-    var text = "\(count) \(noun) · " + (profile.savedContentsPhrase.map { "saved \($0)" } ?? "group")
+    var text = "\(count) \(noun), " + (profile.savedContentsPhrase.map { "saved \($0)" } ?? "group only")
     if store.preferences.defaultProfileID == profile.id {
-      text += " · applied at startup"
+      text += ", applied at startup"
     }
     return text
   }

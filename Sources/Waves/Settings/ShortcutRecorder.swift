@@ -66,7 +66,7 @@ struct ShortcutRecorder: View {
           if isRecording { stop() } else { start() }
         } label: {
           Text(fieldText)
-            .font(.system(.body, design: isRecording ? .default : .monospaced))
+            .font(.system(.body, design: isRecording || binding == nil ? .default : .monospaced))
             .foregroundStyle(fieldTextStyle)
             .frame(minWidth: 96)
             .padding(.horizontal, 10)

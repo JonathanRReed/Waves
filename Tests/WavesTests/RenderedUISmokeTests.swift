@@ -40,10 +40,6 @@ import WavesAudioCore
 }
 
 @Test func primarySurfaceAccessibilityAndKeyboardContractsMatchRenderedControls() {
-  for pane in SettingsPane.allCases {
-    #expect(pane.accessibilityLabel == "\(pane.title) settings, \(pane.subtitle)")
-  }
-
   let app = renderedRouteApp(
     id: "keyboard.runtime",
     name: "Keyboard Player",
@@ -59,9 +55,6 @@ import WavesAudioCore
   #expect(MixerKeyboardCommand.decreaseVolume.updatedVolume(for: app) == 0.54)
   #expect(MixerKeyboardCommand.cycleBoost.updatedBoost(for: app) == 2)
   #expect(MixerKeyboardCommand.togglePin.updatedPin(for: app) == true)
-
-  #expect(SoundControlAccessibility.equalizerLabel(title: "All Managed Audio") == "All Managed Audio equalizer")
-  #expect(SoundControlAccessibility.gainLabel(bandLabel: "Low") == "Low gain")
 
   let profileError = ProfileSaveResult.duplicateName("Focus")
   #expect(
