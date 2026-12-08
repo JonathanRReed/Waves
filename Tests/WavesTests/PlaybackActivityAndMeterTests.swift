@@ -81,6 +81,48 @@ import WavesAudioCore
   _ = await store.shutdown()
 }
 
+@Test func aManagedAppsNewAudioProcessJoinsItsRouteAsSoonAsItStartsPlaying() async throws {
+  let audible = LockedAudibleIndex()
+  let processObjects = LockedProcessObjects([11])
+  let built = LockedControllers()
+  var player = activityApp("com.example.player", pid: 42, bundle: "/Applications/Player.app")
+  player.routingState = .live
+  let backend = WorkspaceAudioControlBackend(
+    testingSnapshot: activitySnapshot([player]),
+    captureAuthorization: .authorized,
+    controllerFactory: { app, processObjectIDs, _, _, _ in
+      // A loaded test runner can take longer than 20 ms to serve a queue,
+      // which would abandon the handoff this test is about.
+      let controller = try PerAppTapController.testingController(
+        appID: app.id, logicalID: app.logicalID, targetProcessObjectIDs: processObjectIDs,
+        callbackQueueWaitLimit: .seconds(5))
+      built.append(controller)
+      return controller
+    },
+    processTargetResolver: { _ in .testing(processObjectIDs: processObjects.value) },
+    outputDeviceUIDProvider: { _ in "device.current" },
+    deviceFormatObservationProvider: { _ in .alive(DeviceFormatSignature(sampleRate: 48_000, outputChannelCount: 2)) },
+    audibleProcessIndexProvider: { audible.value }
+  )
+  #expect(await backend.applyAppIntent(dragIntent(0.3, generation: 1, reason: .userEdit)).outcome == .applied)
+
+  // Playback that the route already covers rebuilds nothing.
+  audible.value = .init(pids: [42])
+  await backend.outputActivityDidChange()
+  #expect(built.all.count == 1)
+
+  // The app's audio helper restarts as a new process, which the tap does not
+  // cover: it would play at full level.
+  processObjects.value = [11, 12]
+  audible.value = .init(pids: [42, 77], parentBundlePaths: ["/Applications/Player.app"])
+  await backend.outputActivityDidChange()
+
+  let route = try #require(built.all.last)
+  #expect(built.all.count == 2)
+  #expect(route.targetProcessObjectIDs == [11, 12])
+  #expect(route.settledGainsForTesting().volume == 0.3)
+}
+
 // MARK: - Meters
 
 @Test func aPeakBetweenTwoReadsReachesTheMeterOnce() throws {
@@ -288,6 +330,16 @@ private final class LockedAudibleIndex: @unchecked Sendable {
   private let lock = NSLock()
   private var stored = WorkspaceAudioControlBackend.AudibleProcessIndex()
   var value: WorkspaceAudioControlBackend.AudibleProcessIndex {
+    get { lock.withLock { stored } }
+    set { lock.withLock { stored = newValue } }
+  }
+}
+
+private final class LockedProcessObjects: @unchecked Sendable {
+  private let lock = NSLock()
+  private var stored: [AudioObjectID]
+  init(_ initial: [AudioObjectID]) { stored = initial }
+  var value: [AudioObjectID] {
     get { lock.withLock { stored } }
     set { lock.withLock { stored = newValue } }
   }
