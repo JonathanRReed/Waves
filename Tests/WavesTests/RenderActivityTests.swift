@@ -375,6 +375,18 @@ private actor RenderActivityBackend: AudioControlBackend {
   func setMuted(_ isMuted: Bool, forAppID appID: String) async throws {}
   func setVolumeBoost(_ boost: Float, forAppID appID: String) async throws {}
   func setEqualizer(_ settings: EqualizerSettings, forAppID appID: String) async throws {}
+  func applyAppIntent(_ intent: AppRouteIntent) async -> AppIntentApplyResult {
+    var app = snapshot.apps.first(matchingAppKey: intent.appID)
+    app?.desiredVolume = intent.desiredVolume
+    app?.isMuted = intent.isMuted
+    return AppIntentApplyResult(
+      appID: intent.appID,
+      generation: intent.generation,
+      outcome: app == nil ? .unavailable : .applied,
+      resultingApp: app,
+      backendStatus: snapshot.backendStatus
+    )
+  }
   func adaptiveAnalysis() async -> [String: AdaptiveAnalysisLevels] {
     adaptiveAnalysisCalls += 1
     return [:]
@@ -412,14 +424,14 @@ private struct RenderActivityPreferencesStore: PreferencesPersisting {
   func load() -> UserPreferences { value }
   func save(_ preferences: UserPreferences) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private struct RenderActivityProfilesStore: ProfilesPersisting {
   func load(defaults: [Profile]) -> [Profile] { defaults }
   func save(_ profiles: [Profile]) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private struct RenderActivitySessionStore: SessionPersisting {
@@ -427,14 +439,14 @@ private struct RenderActivitySessionStore: SessionPersisting {
   func load() -> AudioSessionSnapshot? { value }
   func save(_ snapshot: AudioSessionSnapshot) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private struct RenderActivityPresetsStore: DeviceVolumePresetsPersisting {
   func load() -> DeviceVolumePresets { DeviceVolumePresets() }
   func save(_ presets: DeviceVolumePresets) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor

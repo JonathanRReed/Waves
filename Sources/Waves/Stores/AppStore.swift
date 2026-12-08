@@ -148,16 +148,11 @@ final class AppStore {
   /// The refresh in flight, so an external caller can wait for its outcome.
   @ObservationIgnored var refreshTask: Task<Bool, Never>?
   var hasStartedAudioBackend = false
-  // Captured once at init from DeviceVolumePresetsStore.load(); consumed (and
-  // toasted) the first time start() runs so a corrupt-file recovery is
-  // surfaced to the user instead of failing silently.
-  var didRecoverCorruptDeviceVolumePresets = false
-  // Same one-shot recovery capture for the other three stores, so a corrupt
-  // profiles/preferences/session file is surfaced to the user (with its
-  // .corrupt backup mentioned) instead of resetting silently.
-  var didRecoverCorruptPreferences = false
-  var didRecoverCorruptProfiles = false
-  var didRecoverCorruptSession = false
+  /// Store files found unreadable at launch and reset to defaults, with where
+  /// each original was kept. Kept for the whole run so Diagnostics can show it
+  /// after the startup toast is gone.
+  private(set) var recoveredStoreFiles: [RecoveredStoreFile] = []
+  var hasAnnouncedRecoveredStoreFiles = false
   /// Trailing debounce for a drag. Short enough that the sound tracks the handle,
   /// long enough that a fast sweep does not submit a transaction per frame —
   /// matching the interval the equalizer already uses.
@@ -181,6 +176,8 @@ final class AppStore {
   // The in-flight handler clears it and runs exactly one more pass, so a coalesced
   // event (rapid dock/undock, Bluetooth reconnect) is never dropped.
   var pendingDeviceChangeRerun = false
+  /// The output device the last device-change pass (or startup) handled.
+  @ObservationIgnored var lastHandledOutputDeviceID: String?
   // Set briefly by selectOutputDevice so the Core Audio default-device listener's
   // ensuing handleDeviceChange suppresses its "Output device changed" info toast:
   // a manual switch already shows an "Output switched" success toast, so a second
@@ -359,11 +356,16 @@ final class AppStore {
     }
     self.profiles = profileStore.load(defaults: Profile.defaults)
     self.session = sessionStore.load() ?? Self.emptySession
+    self.lastHandledOutputDeviceID = session.currentDevice?.id
     self.deviceVolumePresets = loadedDeviceVolumePresets
-    self.didRecoverCorruptDeviceVolumePresets = deviceVolumePresetsStore.consumeDidRecoverFromCorruptFile()
-    self.didRecoverCorruptPreferences = preferencesStore.consumeDidRecoverFromCorruptFile()
-    self.didRecoverCorruptProfiles = profileStore.consumeDidRecoverFromCorruptFile()
-    self.didRecoverCorruptSession = sessionStore.consumeDidRecoverFromCorruptFile()
+    self.recoveredStoreFiles = [
+      (PersistenceStoreIdentifier.deviceVolumePresets, deviceVolumePresetsStore.consumeCorruptFileRecovery()),
+      (.profiles, profileStore.consumeCorruptFileRecovery()),
+      (.preferences, preferencesStore.consumeCorruptFileRecovery()),
+      (.session, sessionStore.consumeCorruptFileRecovery()),
+    ].compactMap { store, recovery in
+      recovery.map { RecoveredStoreFile(store: store, backupURL: $0.backupURL) }
+    }
     var shouldPersistPreferences = false
     // Migrate pins recorded only on the persisted session (builds before pin
     // state moved into preferences) into the authoritative set exactly once.
@@ -1439,19 +1441,14 @@ final class AppStore {
     appIntentCoordinator.lifecycleSnapshot.trackedTaskCount
   }
 
-  /// Explicit durable boundaries for future transaction/profile/privacy work.
-  /// Each helper first removes older queued snapshots, then submits an immutable
-  /// current snapshot and surfaces any write failure to its caller.
+  /// Saves the current value in order with background writes and reports the
+  /// outcome of the write that covers it.
   func savePreferencesDurably() async throws {
     try await persistenceCoordinator.savePreferencesDurably(preferences)
   }
 
   func saveProfilesDurably() async throws {
     try await persistenceCoordinator.saveProfilesDurably(profiles)
-  }
-
-  func saveSessionDurably() async throws {
-    try await persistenceCoordinator.saveSessionDurably(session)
   }
 
   func saveDeviceVolumePresetsDurably() async throws {

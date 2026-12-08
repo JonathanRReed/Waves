@@ -4,28 +4,28 @@ protocol PreferencesPersisting: Sendable {
   func load() -> UserPreferences
   func save(_ preferences: UserPreferences) async throws
   func flush() async throws
-  func consumeDidRecoverFromCorruptFile() -> Bool
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery?
 }
 
 protocol ProfilesPersisting: Sendable {
   func load(defaults: [Profile]) -> [Profile]
   func save(_ profiles: [Profile]) async throws
   func flush() async throws
-  func consumeDidRecoverFromCorruptFile() -> Bool
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery?
 }
 
 protocol SessionPersisting: Sendable {
   func load() -> AudioSessionSnapshot?
   func save(_ snapshot: AudioSessionSnapshot) async throws
   func flush() async throws
-  func consumeDidRecoverFromCorruptFile() -> Bool
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery?
 }
 
 protocol DeviceVolumePresetsPersisting: Sendable {
   func load() -> DeviceVolumePresets
   func save(_ presets: DeviceVolumePresets) async throws
   func flush() async throws
-  func consumeDidRecoverFromCorruptFile() -> Bool
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery?
 }
 
 @MainActor

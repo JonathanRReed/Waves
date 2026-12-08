@@ -100,8 +100,8 @@ import WavesAudioCore
   #expect(loaded == fallback)
   #expect(!FileManager.default.fileExists(atPath: profilesURL.path))
   #expect(FileManager.default.fileExists(atPath: profilesURL.appendingPathExtension("corrupt").path))
-  #expect(store.consumeDidRecoverFromCorruptFile())
-  #expect(!store.consumeDidRecoverFromCorruptFile())
+  #expect(store.consumeCorruptFileRecovery() != nil)
+  #expect(store.consumeCorruptFileRecovery() == nil)
 }
 
 @Test func profileStoreRejectsCollectionsOverTheProfileLimitBeforeMaterializingEveryProfile() throws {
@@ -212,11 +212,11 @@ import WavesAudioCore
     loaded.getVolumeSettings(for: "defaulted.app", deviceID: "device.one")
       == AppVolumeSettings(desiredVolume: 1, isMuted: true, volumeBoost: 1)
   )
-  #expect(!store.consumeDidRecoverFromCorruptFile())
+  #expect(store.consumeCorruptFileRecovery() == nil)
 
   try Data("{\"schemaVersion\":1,\"payload\":{}}".utf8).write(to: url)
   #expect(store.load().deviceVolumes.isEmpty)
-  #expect(!store.consumeDidRecoverFromCorruptFile())
+  #expect(store.consumeCorruptFileRecovery() == nil)
 }
 
 @Test func profileStoreDefaultsAdditiveMetadataWithoutDiscardingProfile() throws {
@@ -245,7 +245,7 @@ import WavesAudioCore
   #expect(loaded.count == 1)
   #expect(loaded.first?.name == "Legacy Focus")
   #expect(loaded.first?.entries.map(\.appID) == ["com.example.editor"])
-  #expect(!store.consumeDidRecoverFromCorruptFile())
+  #expect(store.consumeCorruptFileRecovery() == nil)
 }
 
 @Test func sessionStoreDefaultsMissingAdditiveRootFieldsAndNormalizesBackend() throws {
@@ -279,7 +279,7 @@ import WavesAudioCore
   #expect(loaded.recentDeviceIDs.isEmpty)
   #expect(loaded.supportMatrix.entries.isEmpty)
   #expect(loaded.backendStatus == .unprobed)
-  #expect(!store.consumeDidRecoverFromCorruptFile())
+  #expect(store.consumeCorruptFileRecovery() == nil)
 }
 
 @Test func knownInvalidDevicePresetFieldPreservesOriginalAsCorrupt() throws {
@@ -296,7 +296,7 @@ import WavesAudioCore
   let store = DeviceVolumePresetsStore(directory: directory)
 
   #expect(store.load().deviceVolumes.isEmpty)
-  #expect(store.consumeDidRecoverFromCorruptFile())
+  #expect(store.consumeCorruptFileRecovery() != nil)
   #expect(!FileManager.default.fileExists(atPath: url.path))
   let corruptURL = url.appendingPathExtension("corrupt")
   #expect(try Data(contentsOf: corruptURL) == invalid)
@@ -434,19 +434,19 @@ private enum TaskSevenPersistenceStore: String, CaseIterable {
     case .preferences:
       let store = PreferencesStore(directory: directory)
       _ = store.load()
-      return store.consumeDidRecoverFromCorruptFile() && !store.consumeDidRecoverFromCorruptFile()
+      return store.consumeCorruptFileRecovery() != nil && store.consumeCorruptFileRecovery() == nil
     case .profiles:
       let store = ProfileStore(directory: directory)
       _ = store.load(defaults: [])
-      return store.consumeDidRecoverFromCorruptFile() && !store.consumeDidRecoverFromCorruptFile()
+      return store.consumeCorruptFileRecovery() != nil && store.consumeCorruptFileRecovery() == nil
     case .session:
       let store = SessionStore(directory: directory)
       _ = store.load()
-      return store.consumeDidRecoverFromCorruptFile() && !store.consumeDidRecoverFromCorruptFile()
+      return store.consumeCorruptFileRecovery() != nil && store.consumeCorruptFileRecovery() == nil
     case .devicePresets:
       let store = DeviceVolumePresetsStore(directory: directory)
       _ = store.load()
-      return store.consumeDidRecoverFromCorruptFile() && !store.consumeDidRecoverFromCorruptFile()
+      return store.consumeCorruptFileRecovery() != nil && store.consumeCorruptFileRecovery() == nil
     }
   }
 

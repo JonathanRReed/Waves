@@ -367,25 +367,23 @@ extension AppStore {
   }
 
   private func presentRecoveredStoreWarningIfNeeded() {
-    // One combined toast for every store that had to reset a corrupted file — the
-    // originals are preserved beside the replacements, and the user deserves to
-    // know both facts instead of seeing a silent reset.
-    var recoveredStores: [String] = []
-    if didRecoverCorruptDeviceVolumePresets { recoveredStores.append("device presets") }
-    if didRecoverCorruptProfiles { recoveredStores.append("profiles") }
-    if didRecoverCorruptPreferences { recoveredStores.append("settings") }
-    if didRecoverCorruptSession { recoveredStores.append("session") }
-    didRecoverCorruptDeviceVolumePresets = false
-    didRecoverCorruptProfiles = false
-    didRecoverCorruptPreferences = false
-    didRecoverCorruptSession = false
-    if !recoveredStores.isEmpty {
-      showToast(
-        title: "Saved data recovered",
-        detail: "Corrupted \(recoveredStores.joined(separator: ", ")) reset to defaults. Originals kept as .corrupt files.",
-        kind: .warning
-      )
+    guard !hasAnnouncedRecoveredStoreFiles, !recoveredStoreFiles.isEmpty else { return }
+    hasAnnouncedRecoveredStoreFiles = true
+    let names = recoveredStoreFiles.map(\.store.displayName)
+    let lost = recoveredStoreFiles.filter { $0.backupURL == nil }.map(\.store.displayName)
+    let kept: String
+    if lost.isEmpty {
+      kept = "Originals kept as .corrupt files."
+    } else if lost.count == names.count {
+      kept = "The originals could not be kept."
+    } else {
+      kept = "Originals kept as .corrupt files, except \(lost.joined(separator: ", "))."
     }
+    showToast(
+      title: "Saved data recovered",
+      detail: "Corrupted \(names.joined(separator: ", ")) reset to defaults. \(kept)",
+      kind: .warning
+    )
   }
 
   @discardableResult

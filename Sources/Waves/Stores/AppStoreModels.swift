@@ -227,6 +227,19 @@ enum AppShutdownCompletion: Hashable, Sendable {
   case degraded
 }
 
+struct FrontmostApplication: Equatable, Sendable {
+  let bundleID: String?
+  let pid: Int32
+  let name: String?
+}
+
+/// A store file Waves found unreadable at launch and reset to defaults.
+struct RecoveredStoreFile: Equatable, Sendable {
+  let store: PersistenceStoreIdentifier
+  /// Where the unreadable original was kept; nil when it could not be kept.
+  let backupURL: URL?
+}
+
 enum PersistenceStoreIdentifier: String, Hashable, Sendable {
   case preferences
   case profiles

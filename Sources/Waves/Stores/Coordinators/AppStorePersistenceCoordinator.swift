@@ -2,11 +2,6 @@ import Foundation
 import WavesAudioCore
 
 @MainActor
-private final class DurablePreferencesSaveOutcome {
-  var error: Error?
-}
-
-@MainActor
 private final class DurableProfilesSaveOutcome {
   var error: Error?
   var savedCurrentSnapshot = false
@@ -45,16 +40,12 @@ final class AppStorePersistenceCoordinator {
   private let now: @MainActor @Sendable () -> Date
   private let warningDebounceInterval: TimeInterval
 
-  private var pendingPreferences: UserPreferences?
+  private let preferencesWriter: OrderedSnapshotWriter<UserPreferences>
+  private let sessionWriter: OrderedSnapshotWriter<AudioSessionSnapshot>
+  private let devicePresetsWriter: OrderedSnapshotWriter<DeviceVolumePresets>
   private var pendingProfiles: [Profile]?
   private var pendingProfilesGeneration: UInt64?
-  private var pendingSession: AudioSessionSnapshot?
-  private var pendingDevicePresets: DeviceVolumePresets?
-  private var preferencesTask: Task<Void, Never>?
   private var profilesTask: Task<Void, Never>?
-  private var sessionTask: Task<Void, Never>?
-  private var devicePresetsTask: Task<Void, Never>?
-  private var durablePreferencesTasks: [UUID: Task<Void, Never>] = [:]
   private var durableProfilesOutcomes: [UInt64: DurableProfilesSaveOutcome] = [:]
   private var profilesSaveGeneration: UInt64 = 0
   private var isShuttingDown = false
@@ -84,20 +75,33 @@ final class AppStorePersistenceCoordinator {
     self.durablySavedDevicePresets = initialDevicePresets
     self.warningDebounceInterval = warningDebounceInterval
     self.now = now
+    self.preferencesWriter = OrderedSnapshotWriter { try await preferencesStore.save($0) }
+    self.sessionWriter = OrderedSnapshotWriter { try await sessionStore.save($0) }
+    self.devicePresetsWriter = OrderedSnapshotWriter { try await devicePresetsStore.save($0) }
+    // A write in flight can outlive the coordinator.
+    preferencesWriter.didSave = { [weak self] in self?.durablySavedPreferences = $0 }
+    preferencesWriter.didFail = { [weak self] in self?.recordFailure(store: .preferences, error: $0) }
+    sessionWriter.didFail = { [weak self] in self?.recordFailure(store: .session, error: $0) }
+    devicePresetsWriter.didSave = { [weak self] in self?.durablySavedDevicePresets = $0 }
+    devicePresetsWriter.didFail = { [weak self] in self?.recordFailure(store: .deviceVolumePresets, error: $0) }
+  }
+
+  private var runnerTasks: [Task<Void, Never>] {
+    [preferencesWriter.task, profilesTask, sessionWriter.task, devicePresetsWriter.task]
+      .compactMap { $0 }
   }
 
   var trackedTaskCount: Int {
-    [preferencesTask, profilesTask, sessionTask, devicePresetsTask]
-      .compactMap { $0 }.count + durablePreferencesTasks.count
+    runnerTasks.count
   }
 
   var pendingSnapshotCount: Int {
     [
-      pendingPreferences.map { _ in true },
-      pendingProfiles.map { _ in true },
-      pendingSession.map { _ in true },
-      pendingDevicePresets.map { _ in true },
-    ].compactMap { $0 }.count
+      preferencesWriter.hasPending,
+      pendingProfiles != nil,
+      sessionWriter.hasPending,
+      devicePresetsWriter.hasPending,
+    ].filter { $0 }.count
   }
 
   var lifecycleSnapshot: AppStorePersistenceLifecycleSnapshot {
@@ -110,8 +114,7 @@ final class AppStorePersistenceCoordinator {
 
   func enqueuePreferences(_ snapshot: UserPreferences) {
     guard acceptsWork else { return }
-    pendingPreferences = snapshot
-    startPreferencesRunnerIfNeeded()
+    preferencesWriter.enqueue(snapshot)
   }
 
   func enqueueProfiles(_ snapshot: [Profile]) {
@@ -121,27 +124,17 @@ final class AppStorePersistenceCoordinator {
 
   func enqueueSession(_ snapshot: AudioSessionSnapshot) {
     guard acceptsWork else { return }
-    pendingSession = snapshot
-    guard sessionTask == nil else { return }
-    sessionTask = Task { @MainActor [weak self] in
-      await self?.runSession()
-    }
+    sessionWriter.enqueue(snapshot)
   }
 
   func enqueueDevicePresets(_ snapshot: DeviceVolumePresets) {
     guard acceptsWork else { return }
-    pendingDevicePresets = snapshot
-    guard devicePresetsTask == nil else { return }
-    devicePresetsTask = Task { @MainActor [weak self] in
-      await self?.runDevicePresets()
-    }
+    devicePresetsWriter.enqueue(snapshot)
   }
 
   func drain() async {
     while true {
-      var tasks = [preferencesTask, profilesTask, sessionTask, devicePresetsTask]
-        .compactMap { $0 }
-      tasks.append(contentsOf: durablePreferencesTasks.values)
+      let tasks = runnerTasks
       guard !tasks.isEmpty else { return }
       for task in tasks { await task.value }
     }
@@ -160,51 +153,8 @@ final class AppStorePersistenceCoordinator {
     mergePendingWith mergePending: (@MainActor (inout UserPreferences) -> Void)?,
     onDurable: @escaping @MainActor () -> Void
   ) async throws {
-    await drain()
-    let token = UUID()
-    let outcome = DurablePreferencesSaveOutcome()
-    let task = Task { @MainActor [weak self] in
-      guard let self else {
-        outcome.error = CancellationError()
-        return
-      }
-      defer {
-        durablePreferencesTasks.removeValue(forKey: token)
-        startPreferencesRunnerIfNeeded()
-      }
-      do {
-        try await preferencesStore.save(snapshot)
-        guard !Task.isCancelled, acceptsWork else {
-          throw CancellationError()
-        }
-        durablySavedPreferences = snapshot
-        onDurable()
-
-        guard let mergePending else { return }
-        while var pending = pendingPreferences {
-          pendingPreferences = nil
-          mergePending(&pending)
-          do {
-            try await preferencesStore.save(pending)
-            durablySavedPreferences = pending
-          } catch {
-            recordFailure(store: .preferences, error: error)
-            if var newest = pendingPreferences {
-              mergePending(&newest)
-              pendingPreferences = newest
-            } else {
-              pendingPreferences = pending
-            }
-            return
-          }
-        }
-      } catch {
-        outcome.error = error
-      }
-    }
-    durablePreferencesTasks[token] = task
-    await task.value
-    if let error = outcome.error { throw error }
+    guard acceptsWork else { throw CancellationError() }
+    try await preferencesWriter.saveDurably(snapshot, merge: mergePending, onDurable: onDurable)
   }
 
   /// Serializes explicit profile saves and drops stale snapshots before they
@@ -228,15 +178,9 @@ final class AppStorePersistenceCoordinator {
     return outcome.savedCurrentSnapshot
   }
 
-  func saveSessionDurably(_ snapshot: AudioSessionSnapshot) async throws {
-    await drain()
-    try await sessionStore.save(snapshot)
-  }
-
   func saveDevicePresetsDurably(_ snapshot: DeviceVolumePresets) async throws {
-    await drain()
-    try await devicePresetsStore.save(snapshot)
-    durablySavedDevicePresets = snapshot
+    guard acceptsWork else { throw CancellationError() }
+    try await devicePresetsWriter.saveDurably(snapshot, merge: nil, onDurable: {})
   }
 
   func flush() async {
@@ -259,15 +203,13 @@ final class AppStorePersistenceCoordinator {
   @discardableResult
   func beginShutdown() -> [Task<Void, Never>] {
     isShuttingDown = true
-    var tasks = [preferencesTask, profilesTask, sessionTask, devicePresetsTask]
+    var tasks = [preferencesWriter.cancel(), sessionWriter.cancel(), devicePresetsWriter.cancel()]
       .compactMap { $0 }
-    tasks.append(contentsOf: durablePreferencesTasks.values)
-    for task in tasks { task.cancel() }
-    preferencesTask = nil
+    if let profilesTask {
+      profilesTask.cancel()
+      tasks.append(profilesTask)
+    }
     profilesTask = nil
-    sessionTask = nil
-    devicePresetsTask = nil
-    durablePreferencesTasks.removeAll()
     for outcome in durableProfilesOutcomes.values {
       outcome.error = CancellationError()
       outcome.isComplete = true
@@ -287,11 +229,11 @@ final class AppStorePersistenceCoordinator {
   func finishShutdown() {
     isShuttingDown = true
     isFinalizing = false
-    pendingPreferences = nil
+    preferencesWriter.discardPending()
     pendingProfiles = nil
     pendingProfilesGeneration = nil
-    pendingSession = nil
-    pendingDevicePresets = nil
+    sessionWriter.discardPending()
+    devicePresetsWriter.discardPending()
     onFailure = nil
   }
 
@@ -319,30 +261,6 @@ final class AppStorePersistenceCoordinator {
   }
 
   private var acceptsWork: Bool { !isShuttingDown || isFinalizing }
-
-  private func startPreferencesRunnerIfNeeded() {
-    guard acceptsWork,
-      preferencesTask == nil,
-      durablePreferencesTasks.isEmpty,
-      pendingPreferences != nil
-    else { return }
-    preferencesTask = Task { @MainActor [weak self] in
-      await self?.runPreferences()
-    }
-  }
-
-  private func runPreferences() async {
-    defer { preferencesTask = nil }
-    while let snapshot = pendingPreferences {
-      pendingPreferences = nil
-      do {
-        try await preferencesStore.save(snapshot)
-        durablySavedPreferences = snapshot
-      } catch {
-        recordFailure(store: .preferences, error: error)
-      }
-    }
-  }
 
   private func runProfiles() async {
     defer { profilesTask = nil }
@@ -400,29 +318,139 @@ final class AppStorePersistenceCoordinator {
     }
     return generation
   }
+}
 
-  private func runSession() async {
-    defer { sessionTask = nil }
-    while let snapshot = pendingSession {
-      pendingSession = nil
+/// Writes one store's snapshots in the order they were taken, so an older
+/// snapshot can never land after a newer one. A durable caller waits for the
+/// write that covers its snapshot: its own, or a newer one that replaced it in
+/// the queue before it reached disk.
+@MainActor
+private final class OrderedSnapshotWriter<Value> {
+  private final class Waiter {
+    let generation: UInt64
+    let merge: (@MainActor (inout Value) -> Void)?
+    let onDurable: @MainActor () -> Void
+    var error: Error?
+    var isComplete = false
+
+    init(
+      generation: UInt64,
+      merge: (@MainActor (inout Value) -> Void)?,
+      onDurable: @escaping @MainActor () -> Void
+    ) {
+      self.generation = generation
+      self.merge = merge
+      self.onDurable = onDurable
+    }
+  }
+
+  private let write: @MainActor (Value) async throws -> Void
+  var didSave: @MainActor (Value) -> Void = { _ in }
+  var didFail: @MainActor (Error) -> Void = { _ in }
+  private var pending: (value: Value, generation: UInt64)?
+  private var generation: UInt64 = 0
+  private var waiters: [Waiter] = []
+  private(set) var task: Task<Void, Never>?
+
+  init(write: @escaping @MainActor (Value) async throws -> Void) {
+    self.write = write
+  }
+
+  var hasPending: Bool { pending != nil }
+
+  func enqueue(_ value: Value) {
+    queue(value)
+    startIfNeeded()
+  }
+
+  /// `merge` is applied to every snapshot written until this one is durable,
+  /// so a caller saving values it has not put in memory yet cannot be undone
+  /// by a background snapshot taken from memory.
+  func saveDurably(
+    _ value: Value,
+    merge: (@MainActor (inout Value) -> Void)?,
+    onDurable: @escaping @MainActor () -> Void
+  ) async throws {
+    let waiter = Waiter(generation: queue(value), merge: merge, onDurable: onDurable)
+    waiters.append(waiter)
+    startIfNeeded()
+    while !waiter.isComplete {
+      guard let task else {
+        waiter.error = CancellationError()
+        break
+      }
+      await task.value
+    }
+    if let error = waiter.error { throw error }
+  }
+
+  /// Fails every waiting caller and stops tracking the runner.
+  func cancel() -> Task<Void, Never>? {
+    complete(through: generation, error: CancellationError())
+    let cancelled = task
+    task = nil
+    cancelled?.cancel()
+    return cancelled
+  }
+
+  func discardPending() {
+    pending = nil
+  }
+
+  @discardableResult
+  private func queue(_ value: Value) -> UInt64 {
+    generation &+= 1
+    pending = (value, generation)
+    return generation
+  }
+
+  private func startIfNeeded() {
+    guard task == nil, pending != nil else { return }
+    task = Task { @MainActor [weak self] in
+      await self?.run()
+    }
+  }
+
+  private func run() async {
+    defer { task = nil }
+    while let next = pending {
+      pending = nil
+      var value = next.value
+      for waiter in waiters { waiter.merge?(&value) }
       do {
-        try await sessionStore.save(snapshot)
+        try await write(value)
+        didSave(value)
+        complete(through: next.generation, error: nil)
       } catch {
-        recordFailure(store: .session, error: error)
+        // A newer snapshot is queued and includes this one; its write decides
+        // what the waiting callers are told.
+        if pending != nil, waiters.contains(where: { $0.generation <= next.generation }) {
+          continue
+        }
+        if !complete(through: next.generation, error: error) {
+          didFail(error)
+        }
       }
     }
   }
 
-  private func runDevicePresets() async {
-    defer { devicePresetsTask = nil }
-    while let snapshot = pendingDevicePresets {
-      pendingDevicePresets = nil
-      do {
-        try await devicePresetsStore.save(snapshot)
-        durablySavedDevicePresets = snapshot
-      } catch {
-        recordFailure(store: .deviceVolumePresets, error: error)
+  @discardableResult
+  private func complete(through generation: UInt64, error: Error?) -> Bool {
+    let finished = waiters.filter { $0.generation <= generation }
+    guard !finished.isEmpty else { return false }
+    waiters.removeAll { $0.generation <= generation }
+    for waiter in finished {
+      waiter.error = error
+      waiter.isComplete = true
+      guard error == nil else { continue }
+      // A snapshot queued during this write was taken before `onDurable`
+      // put the saved values in memory.
+      if var queued = pending {
+        waiter.merge?(&queued.value)
+        pending = queued
       }
+      waiter.onDurable()
     }
+    return true
   }
 }

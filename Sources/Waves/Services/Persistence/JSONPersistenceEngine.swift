@@ -7,6 +7,12 @@ enum JSONPersistenceLoadResult<Value> {
   case recoveredFromCorruption
 }
 
+/// An unreadable store file that Waves replaced with defaults.
+struct CorruptFileRecovery: Equatable, Sendable {
+  /// Where the unreadable file was kept; nil when it could not be kept.
+  let backupURL: URL?
+}
+
 struct JSONPersistenceCodec<Value>: @unchecked Sendable {
   let encode: (Value) throws -> Data
   let decode: (Data) throws -> Value
@@ -28,7 +34,7 @@ final class JSONPersistenceEngine<Value: Sendable>: @unchecked Sendable {
   private let codec: JSONPersistenceCodec<Value>
   private let writeData: PersistenceDataWrite
   private let writer: CoalescingPersistenceWriter<Value>
-  private var recoveredFromCorruption = false
+  private var corruptFileRecovery: CorruptFileRecovery?
 
   init(
     url: URL,
@@ -82,8 +88,9 @@ final class JSONPersistenceEngine<Value: Sendable>: @unchecked Sendable {
         )
         let shouldPreserve =
           (error as? BoundedRegularFileReaderError)?.shouldPreserveAtPath ?? true
-        if shouldPreserve { preserveCorruptFile(at: fileURL) }
-        recoveredFromCorruption = true
+        corruptFileRecovery = CorruptFileRecovery(
+          backupURL: shouldPreserve ? preserveCorruptFile(at: fileURL) : nil
+        )
         return .recoveredFromCorruption
       }
     }
@@ -113,10 +120,10 @@ final class JSONPersistenceEngine<Value: Sendable>: @unchecked Sendable {
     }
   }
 
-  func consumeDidRecoverFromCorruptFile() -> Bool {
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? {
     queue.sync {
-      defer { recoveredFromCorruption = false }
-      return recoveredFromCorruption
+      defer { corruptFileRecovery = nil }
+      return corruptFileRecovery
     }
   }
 
@@ -126,16 +133,27 @@ final class JSONPersistenceEngine<Value: Sendable>: @unchecked Sendable {
     }
   }
 
-  private func preserveCorruptFile(at fileURL: URL) {
-    let backupURL = fileURL.appendingPathExtension("corrupt")
-    try? fileManager.removeItem(at: backupURL)
-    do {
-      try fileManager.moveItem(at: fileURL, to: backupURL)
-      try PersistenceSecurity.setPrivateFilePermissions(backupURL, fileManager: fileManager)
+  /// Moves the file to the first free `.corrupt` name, so an earlier backup
+  /// is never replaced. Returns nil when the file could not be kept.
+  private func preserveCorruptFile(at fileURL: URL) -> URL? {
+    for attempt in 1...100 {
+      let backupURL =
+        attempt == 1
+        ? fileURL.appendingPathExtension("corrupt")
+        : fileURL.appendingPathExtension("\(attempt).corrupt")
+      guard !fileManager.fileExists(atPath: backupURL.path) else { continue }
+      do {
+        try fileManager.moveItem(at: fileURL, to: backupURL)
+      } catch {
+        logger.error("Failed to preserve unreadable \(self.displayName) file: \(error.localizedDescription)")
+        return nil
+      }
+      try? PersistenceSecurity.setPrivateFilePermissions(backupURL, fileManager: fileManager)
       logger.warning("Moved unreadable \(self.displayName) file to \(backupURL.lastPathComponent)")
-    } catch {
-      logger.error("Failed to preserve unreadable \(self.displayName) file: \(error.localizedDescription)")
+      return backupURL
     }
+    logger.error("Failed to preserve unreadable \(self.displayName) file: no free backup name")
+    return nil
   }
 }
 

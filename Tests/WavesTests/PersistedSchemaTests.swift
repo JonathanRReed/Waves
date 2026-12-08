@@ -95,8 +95,8 @@ private func makeTemporaryStoreDirectory() throws -> URL {
   #expect(prefs.showRecentApps == true)
   #expect(!FileManager.default.fileExists(atPath: fileURL.path))
   #expect(FileManager.default.fileExists(atPath: fileURL.appendingPathExtension("corrupt").path))
-  #expect(store.consumeDidRecoverFromCorruptFile() == true)
-  #expect(store.consumeDidRecoverFromCorruptFile() == false)  // read-and-cleared
+  #expect(store.consumeCorruptFileRecovery() != nil)
+  #expect(store.consumeCorruptFileRecovery() == nil)  // read-and-cleared
 }
 
 @Test func sessionStoreTreatsMissingFileAsFirstLaunch() throws {
@@ -108,7 +108,7 @@ private func makeTemporaryStoreDirectory() throws -> URL {
   let store = SessionStore(directory: directory)
 
   #expect(store.load() == nil)
-  #expect(store.consumeDidRecoverFromCorruptFile() == false)
+  #expect(store.consumeCorruptFileRecovery() == nil)
   let backupURL = directory.appendingPathComponent("session.json").appendingPathExtension("corrupt")
   #expect(!FileManager.default.fileExists(atPath: backupURL.path))
 }

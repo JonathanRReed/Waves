@@ -145,14 +145,14 @@ private struct LaunchRecorderPreferencesStore: PreferencesPersisting {
   func load() -> UserPreferences { value }
   func save(_ preferences: UserPreferences) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private struct LaunchRecorderProfilesStore: ProfilesPersisting {
   func load(defaults: [Profile]) -> [Profile] { defaults }
   func save(_ profiles: [Profile]) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private struct LaunchRecorderSessionStore: SessionPersisting {
@@ -160,14 +160,14 @@ private struct LaunchRecorderSessionStore: SessionPersisting {
   func load() -> AudioSessionSnapshot? { value }
   func save(_ snapshot: AudioSessionSnapshot) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 private struct LaunchRecorderPresetsStore: DeviceVolumePresetsPersisting {
   func load() -> DeviceVolumePresets { DeviceVolumePresets() }
   func save(_ presets: DeviceVolumePresets) async throws {}
   func flush() async throws {}
-  func consumeDidRecoverFromCorruptFile() -> Bool { false }
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
 @MainActor

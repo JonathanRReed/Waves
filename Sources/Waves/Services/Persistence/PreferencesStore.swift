@@ -66,8 +66,8 @@ final class PreferencesStore: @unchecked Sendable {
     }
   }
 
-  func consumeDidRecoverFromCorruptFile() -> Bool {
-    engine.consumeDidRecoverFromCorruptFile()
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? {
+    engine.consumeCorruptFileRecovery()
   }
 
   func save(_ preferences: UserPreferences) async throws {
