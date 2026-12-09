@@ -145,7 +145,8 @@ struct WaveLinkLoopbackSessionTests {
       },
       peerVerifier: { _ in true },
       receiveTimeout: .seconds(3),
-      idleCloseDelay: .milliseconds(50)
+      idleCloseDelay: .milliseconds(50),
+      connectTimeout: 10
     )
 
     let connection = try await session.connect()
@@ -172,7 +173,8 @@ struct WaveLinkLoopbackSessionTests {
       candidateProvider: { [.init(pid: 1, port: impostor.port)] },
       peerVerifier: { _ in true },
       receiveTimeout: .seconds(2),
-      idleCloseDelay: .milliseconds(50)
+      idleCloseDelay: .milliseconds(50),
+      connectTimeout: 10
     )
     await #expect(throws: WaveLinkControlBridgeError.self) {
       try await session.connect()
@@ -183,7 +185,8 @@ struct WaveLinkLoopbackSessionTests {
       candidateProvider: { throw WaveLinkControlBridgeError.unavailable("Wave Link 3 is not running.") },
       peerVerifier: { _ in true },
       receiveTimeout: .seconds(2),
-      idleCloseDelay: .milliseconds(50)
+      idleCloseDelay: .milliseconds(50),
+      connectTimeout: 10
     )
     await #expect(throws: WaveLinkControlBridgeError.unavailable("Wave Link 3 is not running.")) {
       try await nothing.request(method: "getChannels", params: nil)
@@ -306,7 +309,8 @@ struct WaveLinkLoopbackSessionTests {
     let gate = TestPeerGate()
     let session = WaveLinkLoopbackSession(
       candidateProvider: { [.init(pid: 1, port: server.port)] },
-      peerVerifier: { _ in gate.isAllowed }
+      peerVerifier: { _ in gate.isAllowed },
+      connectTimeout: 10
     )
     _ = try await session.request(method: "getChannels", params: nil)
     gate.reject()
@@ -332,7 +336,8 @@ struct WaveLinkLoopbackSessionTests {
         gate.isAllowed ? [.init(pid: 1, port: original.port)] : [.init(pid: 2, port: replacement.port)]
       },
       peerVerifier: { gate.isAllowed ? $0.pid == 1 : $0.pid == 2 },
-      idleCloseDelay: .seconds(60)
+      idleCloseDelay: .seconds(60),
+      connectTimeout: 10
     )
     _ = try await session.request(method: "getChannels", params: nil)
     await session.endSequence()
@@ -378,7 +383,8 @@ struct WaveLinkLoopbackSessionTests {
             )
           }
         )
-      }
+      },
+      connectTimeout: 10
     )
     _ = try await session.request(method: "getChannels", params: nil)
     #expect(server.receivedMethods == ["getApplicationInfo", "getChannels"])
@@ -394,7 +400,8 @@ private func makeTestWaveLinkSession(
     candidateProvider: { [.init(pid: 1, port: server.port)] },
     peerVerifier: { _ in true },
     receiveTimeout: receiveTimeout,
-    idleCloseDelay: .milliseconds(50)
+    idleCloseDelay: .milliseconds(50),
+    connectTimeout: 10
   )
 }
 

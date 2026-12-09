@@ -858,13 +858,14 @@ actor WaveLinkLoopbackSession {
     candidateProvider: @escaping CandidateProvider = { try WaveLinkEndpointDiscovery.liveCandidates() },
     peerVerifier: @escaping PeerVerifier = { WaveLinkEndpointDiscovery.verifyConnectedPeer($0) },
     receiveTimeout: Duration = .seconds(3),
-    idleCloseDelay: Duration = .seconds(2)
+    idleCloseDelay: Duration = .seconds(2),
+    connectTimeout: TimeInterval = 2
   ) {
     // Only the connect handshake gets a session timeout. A resource lifetime
     // limit would tear the socket down mid-sequence. Each request instead gets
     // one deadline covering its send and all response messages.
     let configuration = URLSessionConfiguration.ephemeral
-    configuration.timeoutIntervalForRequest = 2
+    configuration.timeoutIntervalForRequest = connectTimeout
     configuration.connectionProxyDictionary = [
       kCFNetworkProxiesHTTPEnable as String: 0,
       kCFNetworkProxiesHTTPSEnable as String: 0,
