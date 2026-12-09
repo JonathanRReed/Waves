@@ -460,6 +460,27 @@ func aMuteTheUserMakesDuringSoloOrACallSurvivesAVolumeEditThatOvertakesIt(during
 }
 
 @MainActor
+@Test func aRetryWhileAnEndedSolosUnmuteIsInFlightStillRetriesIfItFails() async throws {
+  let target = soloApp("target")
+  let other = soloApp("other")
+  let fixture = makeTransactionFixture(apps: [target, other], device: transactionTestDevice())
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  await fixture.backend.failNextIntents(1)
+  store.endSolo()
+  // A maintenance pass lands while the unmute is on its way.
+  store.retryEndedSoloUnmutes()
+  await settleSolo(store)
+  #expect(muted(store) == ["other"], "the unmute did not land")
+
+  await store.performSilentSessionRefresh()
+  await settleSolo(store)
+  #expect(muted(store).isEmpty, "the failed unmute must still be retried")
+}
+
+@MainActor
 @Test func aNewSoloKeepsTheMutesAnEndedSoloCouldNotLift() async throws {
   let first = soloApp("first")
   let stuck = soloApp("stuck")

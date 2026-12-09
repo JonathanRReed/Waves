@@ -129,8 +129,11 @@ extension AppStore {
   /// Sends again the unmutes of an ended solo that did not land.
   func retryEndedSoloUnmutes() {
     guard !endedSoloMutedAppIDs.isEmpty else { return }
+    // An unmute in flight has already cleared the projected mute. Keep the app
+    // until it is confirmed, or a failed unmute would never be tried again.
     endedSoloMutedAppIDs = endedSoloMutedAppIDs.filter { appID in
-      session.apps.first(matchingAppKey: appID).map(isSoloMuted) == true
+      appIntentCoordinator.hasTransactionInFlight(for: appID)
+        || session.apps.first(matchingAppKey: appID).map(isSoloMuted) == true
     }
     restoreSoloMutes(
       endedSoloMutedAppIDs.filter { !appIntentCoordinator.hasTransactionInFlight(for: $0) })

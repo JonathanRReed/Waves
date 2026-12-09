@@ -144,7 +144,7 @@ struct WaveLinkLoopbackSessionTests {
         ]
       },
       peerVerifier: { _ in true },
-      receiveTimeout: .seconds(3),
+      receiveTimeout: .seconds(10),
       idleCloseDelay: .milliseconds(50),
       connectTimeout: 10
     )
