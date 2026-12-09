@@ -222,11 +222,18 @@ final class GuidedSetupCoordinator {
     var result: [RequiredReadinessIssue] = []
 
     if facts.captureAuthorization != .authorized {
+      var title = "Allow Waves to capture app audio"
+      var detail = SystemSettingsDestination.audioCaptureInstructions
+      // A failed check is not a refusal, and its status is what a report needs.
+      if case .probeFailed(let status) = facts.captureAuthorization {
+        title = "Waves couldn’t check audio access"
+        detail = "The check failed with status \(status). \(detail)"
+      }
       result.append(
         RequiredReadinessIssue(
           id: .audioCapture,
-          title: "Allow Waves to capture app audio",
-          detail: SystemSettingsDestination.audioCaptureInstructions,
+          title: title,
+          detail: detail,
           severity: .blocking,
           repairAction: .openCaptureSettings
         )

@@ -39,6 +39,19 @@ import WavesAudioCore
 }
 
 @MainActor
+@Test func aSwipeCutOffByTheSliderLeavingStillCommits() throws {
+  let rig = SliderRig(volume: 0.25)
+  for (index, phase) in [CGScrollPhase.began, .changed].enumerated() {
+    rig.slider.scrollWheel(with: try scrollEvent(dx: -9, dy: 0, phase: phase))
+    #expect(rig.volumes.count == index + 1)
+  }
+
+  rig.slider.removeFromSuperview()
+
+  #expect(rig.editing == [true, false])
+}
+
+@MainActor
 @Test func optionWithTheWheelAdjustsOneStep() throws {
   let rig = SliderRig(volume: 0.25)
 

@@ -41,6 +41,9 @@ struct MenuBarHeader: View {
       if store.availableDevices.isEmpty {
         Text("No output devices found")
       }
+      Divider()
+      Button("Refresh App List") { store.refresh() }
+        .disabled(store.isRefreshing)
     } label: {
       HStack(spacing: 6) {
         Image(systemName: store.session.currentDevice?.outputSymbolName ?? "speaker.slash")

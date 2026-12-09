@@ -32,6 +32,8 @@ struct MenuBarMixerView: View {
         .padding(.top, 8)
         .frame(maxWidth: MenuBarLayout.panelWidth)
     }
+    // The panel stays mounted when closed, even with the main window on screen.
+    .pausesAnimationWhileWindowHidden()
     .background(MenuBarWindowAppearance(appearance: store.preferences.appearance))
     // MenuBarExtra(.window) already owns the outer popover material. Keeping
     // this content clear avoids stacking a custom blur and dark rectangle

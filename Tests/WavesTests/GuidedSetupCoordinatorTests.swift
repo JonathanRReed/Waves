@@ -98,6 +98,15 @@ import WavesAudioCore
   #expect(coordinator.issues.first?.repairAction == .openCaptureSettings)
 }
 
+@Test @MainActor func aFailedPermissionCheckReportsItsStatus() {
+  let coordinator = GuidedSetupCoordinator(initialPhase: .readiness)
+  var facts = GuidedSetupFacts.readyExceptForRouteRecovery
+  facts.captureAuthorization = .probeFailed(nativeStatus: -50)
+  coordinator.update(facts: facts)
+
+  #expect(coordinator.issues.first?.detail.contains("-50") == true)
+}
+
 @Test @MainActor func aMissingOutputIsReportedWithoutARouteRepairThatWouldFail() {
   let coordinator = GuidedSetupCoordinator(initialPhase: .readiness)
   coordinator.update(

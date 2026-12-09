@@ -10,6 +10,8 @@ struct SidebarIcon: View {
 
   var body: some View {
     Image(systemName: systemImage)
+      // One box for every symbol, so a tall one does not make its row taller.
+      .frame(width: 18, height: 16)
       .foregroundStyle(prominence == .increased ? AnyShapeStyle(.primary) : AnyShapeStyle(theme.accent))
       .accessibilityHidden(true)
   }

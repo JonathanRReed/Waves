@@ -308,8 +308,8 @@ struct SoundWorkspaceView: View {
 
       if mode != .off {
         adaptiveControls(mode: mode)
-        appPriorities(mode: mode)
       }
+      appPriorities(mode: mode)
     }
     .disabled(!store.isAudioRunning)
   }
@@ -609,7 +609,7 @@ private struct AppPolicyRow: View {
   }
 }
 
-private struct EqualizerBandRow: View {
+struct EqualizerBandRow: View {
   let band: EqualizerBandDefinition
   let gainDB: Float
   let tint: Color
@@ -624,6 +624,12 @@ private struct EqualizerBandRow: View {
         .tint(tint)
         .accessibilityLabel("\(band.label) gain")
         .accessibilityValue(formattedGain)
+        // Without `step:` an adjustment would jump 2.5 dB.
+        .accessibilityAdjustableAction { direction in
+          let step: Float = direction == .increment ? 0.5 : -0.5
+          onChange(
+            min(max(gainDB + step, EqualizerSettings.minimumGainDB), EqualizerSettings.maximumGainDB))
+        }
 
       Text(formattedGain)
         .monospacedDigit()

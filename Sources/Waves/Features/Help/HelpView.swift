@@ -115,7 +115,7 @@ struct HelpView: View {
       shortcutRow("Select an app", "↑ ↓")
       shortcutRow("Mute", "Space or M")
       shortcutRow("Volume", "= and -")
-      shortcutRow("Hear only this app", "S")
+      shortcutRow("Hear only this app", "S or ⌥-click Mute")
       shortcutRow("Boost, pin", "B, P")
       shortcutRow("Equalizer, output", "E, O")
       shortcutRow("Recover routes after recovery has stopped", "R")

@@ -264,6 +264,15 @@ final class LevelNSSlider: NSSlider {
     }
   }
 
+  /// A swipe cut off by the view leaving its window gets no final event.
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    super.viewWillMove(toWindow: newWindow)
+    if newWindow == nil, case .adjusting = swipe {
+      swipe = .elsewhere
+      endEditing()
+    }
+  }
+
   private func nudge(by points: CGFloat) {
     let position = min(max(doubleValue + points / max(1, travel), 0), 1)
     guard position != doubleValue, let newVolume = VolumeTaper.volume(forPosition: position)
