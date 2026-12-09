@@ -512,8 +512,16 @@ final class AppIntentCoordinator {
     devicePresetMutationGenerations.removeValue(forKey: key)
   }
 
-  func claimAutomaticMute(for appID: String, generation: UInt64) -> Bool {
-    guard isCurrent(generation, for: appID), !isShutDown else { return false }
+  /// Older accepted edits waiting to save this preset no longer may.
+  func supersedeDevicePresetMutation(key: String) {
+    devicePresetMutationGenerations.removeValue(forKey: key)
+  }
+
+  /// A call or solo mute is held from the moment Waves sends it until the app
+  /// is heard again or the user's own mute takes over, so an edit that lands
+  /// in between never saves it.
+  func claimAutomaticMute(for appID: String) -> Bool {
+    guard !isShutDown else { return false }
     automaticMuteOwners.insert(appID)
     return true
   }

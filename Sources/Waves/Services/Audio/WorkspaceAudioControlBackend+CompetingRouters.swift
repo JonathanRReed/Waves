@@ -28,6 +28,17 @@ extension WorkspaceAudioControlBackend {
     acceptedIndex: Int,
     conflict: VerifiedRouterConflict
   ) async -> AppIntentApplyResult {
+    guard intent.reason != .solo else {
+      clearStagedIntentIfCurrent(intent, logicalID: logicalID)
+      return AppIntentApplyResult(
+        appID: intent.appID,
+        generation: intent.generation,
+        outcome: .unsupported,
+        resultingApp: snapshot.apps[acceptedIndex],
+        backendStatus: snapshot.backendStatus,
+        detail: "Solo leaves apps that Wave Link mixes alone."
+      )
+    }
     let previousApp = snapshot.apps[acceptedIndex]
     suspendManagedRouteForConflict(at: acceptedIndex, conflict: conflict)
     snapshot.apps[acceptedIndex].routeHealthContext = .waveLinkBridge

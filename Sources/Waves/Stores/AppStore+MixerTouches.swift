@@ -93,11 +93,10 @@ extension AppStore {
     var next = solo ?? SoloSession(appID: app.logicalID)
     next.appID = app.logicalID
     next.userChangedAppIDs = []
-    let wasSoloMuted = next.mutedAppIDs.remove(app.logicalID) != nil
+    next.mutedAppIDs.remove(app.logicalID)
     solo = next
-    if wasSoloMuted {
-      restoreSoloMutes([app.logicalID])
-    } else if app.isMuted {
+    // The app the user chose to hear plays, whoever muted it, even a call.
+    if app.isMuted {
       setMuted(false, for: app)
     }
     soloMute(visibleAppsUnordered.filter { soloShouldMute($0) }.map(\.logicalID))
@@ -119,7 +118,9 @@ extension AppStore {
   /// A mute Waves made on its own — a call or solo — that must never be saved
   /// as the user's choice.
   func isAutomaticMute(_ app: AudioApp) -> Bool {
-    (app.isMuted && app.muteSource == .autoConferencing) || isSoloMuted(app)
+    app.isMuted
+      && (app.muteSource == .autoConferencing
+        || appIntentCoordinator.ownsAutomaticMute(for: app.logicalID))
   }
 
   /// Mutes apps that started playing while solo is on.
@@ -144,13 +145,14 @@ extension AppStore {
   private func soloMute(_ appIDs: [String]) {
     guard !appIDs.isEmpty else { return }
     solo?.mutedAppIDs.formUnion(appIDs)
-    let mutes = appIDs.map { appID in
-      (
+    let mutes = appIDs.compactMap { appID -> (String, Task<AppIntentApplyResult, Never>)? in
+      guard appIntentCoordinator.claimAutomaticMute(for: appID) else { return nil }
+      return (
         appID,
         startAppIntentTransaction(
           forAppID: appID,
           overrides: AppIntentOverrides(isMuted: true, muteSource: .user),
-          reason: .userEdit,
+          reason: .solo,
           persistencePolicy: .none,
           feedbackPolicy: .none,
           optimistic: true
@@ -160,11 +162,14 @@ extension AppStore {
     startOwnedOperation { store in
       for (appID, mute) in mutes {
         let result = await mute.value
-        guard store.session.apps.first(matchingAppKey: appID)?.isMuted == true,
-          store.appIntentCoordinator.isCurrent(result.generation, for: appID)
-        else { continue }
-        _ = store.appIntentCoordinator.claimAutomaticMute(for: appID, generation: result.generation)
-        if store.solo?.mutedAppIDs.contains(appID) != true {
+        let isMuted = store.session.apps.first(matchingAppKey: appID)?.isMuted == true
+        if !isMuted, store.appIntentCoordinator.isCurrent(result.generation, for: appID) {
+          // Refused or failed: solo holds nothing for this app.
+          store.appIntentCoordinator.releaseAutomaticMute(for: appID)
+          store.solo?.mutedAppIDs.remove(appID)
+          continue
+        }
+        if isMuted, store.solo?.mutedAppIDs.contains(appID) != true {
           // Solo ended, or moved to this app, while the mute was in flight.
           store.restoreSoloMutes([appID])
         }
@@ -188,18 +193,22 @@ extension AppStore {
         session.apps[index].muteSource = .autoConferencing
         continue
       }
-      appIntentCoordinator.releaseAutomaticMute(for: appID)
       let savedMute =
         effectiveRestorationOverrides(
           forAppID: appID,
           deviceID: currentDeviceID,
           includeDevicePreset: preferences.enablePerDeviceVolumePresets
         )?.isMuted ?? false
-      guard !savedMute else { continue }
+      guard !savedMute else {
+        appIntentCoordinator.releaseAutomaticMute(for: appID)
+        continue
+      }
+      // Solo keeps the mute until the unmute lands, so one that fails is
+      // still never saved as the user's.
       startAppIntentTransaction(
         forAppID: appID,
         overrides: AppIntentOverrides(isMuted: false, muteSource: .user),
-        reason: .userEdit,
+        reason: .solo,
         persistencePolicy: .none,
         feedbackPolicy: .none,
         optimistic: true
