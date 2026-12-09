@@ -1638,8 +1638,10 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
     controller.setManagedAudioEqualizer(managedAudioEqualizerSettings)
     controller.setAdaptiveGainDB(adaptiveGainDBByAppID[app.logicalID] ?? 0)
 
-    // A freshly-created process tap proves capture is currently authorized.
-    captureAuthorization = .authorized
+    // Creating a tap succeeds even when capture is denied, so TCC's answer wins
+    // when it has one.
+    captureAuthorization =
+      CaptureAccessPreflight.read().flatMap(CaptureAuthorizationResult.fromAccessPreflight) ?? .authorized
   }
 
   /// False only when the live route is known to render to a device other than
