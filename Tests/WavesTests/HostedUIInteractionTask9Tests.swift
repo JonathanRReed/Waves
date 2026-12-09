@@ -146,7 +146,7 @@ struct HostedUIInteractionTask9Tests {
     defer { surface.close() }
     let generalPane = try surface.renderedData()
 
-    try surface.focusKeyboardTarget()
+    try surface.focusList()
     surface.sendKey(
       String(UnicodeScalar(NSDownArrowFunctionKey)!),
       keyCode: UInt16(kVK_DownArrow)
@@ -418,6 +418,12 @@ private final class Task9HostedSurface<Content: View> {
       }
     )
     #expect(window.makeFirstResponder(target))
+  }
+
+  /// A native list takes the arrow keys through its table.
+  func focusList() throws {
+    let table = try #require(allViews(in: hostingView).first { $0 is NSTableView })
+    #expect(window.makeFirstResponder(table))
   }
 
   func sendKey(_ characters: String, keyCode: UInt16) {

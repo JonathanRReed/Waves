@@ -238,6 +238,12 @@ struct MainWindowView: View {
     .disabled(store.isWarmingUp)
   }
 
+  /// Carries its own name: the toolbar otherwise announces the symbol,
+  /// "Waveform with a plus badge", whatever label the menu is given.
+  private static let adaptiveMixIcon =
+    NSImage(systemSymbolName: "waveform.badge.plus", accessibilityDescription: "Adaptive Mix")
+    ?? NSImage()
+
   @ToolbarContentBuilder
   private var mixerToolbar: some ToolbarContent {
     // The output reads as the window's title, so it gets no button backing.
@@ -285,9 +291,13 @@ struct MainWindowView: View {
           }
         }
       } label: {
-        Label("Adaptive Mix", systemImage: "waveform.badge.plus")
-          .labelStyle(.iconOnly)
-          .foregroundStyle(theme.accentOrSecondary(store.preferences.adaptiveMixMode != .off))
+        Label {
+          Text("Adaptive Mix")
+        } icon: {
+          Image(nsImage: Self.adaptiveMixIcon)
+        }
+        .labelStyle(.iconOnly)
+        .foregroundStyle(theme.accentOrSecondary(store.preferences.adaptiveMixMode != .off))
       }
       .help("Adaptive Mix: \(store.preferences.adaptiveMixMode.displayName)")
       .accessibilityLabel("Adaptive Mix")
@@ -603,7 +613,6 @@ private struct SidebarView: View {
 }
 
 private struct SidebarLabel: View {
-  @Environment(\.wavesTheme) private var theme
   let title: String
   let systemImage: String
 
@@ -611,9 +620,7 @@ private struct SidebarLabel: View {
     Label {
       Text(title).lineLimit(1)
     } icon: {
-      Image(systemName: systemImage)
-        .foregroundStyle(theme.accent)
-        .accessibilityHidden(true)
+      SidebarIcon(systemImage: systemImage)
     }
   }
 }
@@ -626,7 +633,7 @@ private struct ProfileSidebarRow: View {
     SidebarLabel(
       title: profile.name,
       systemImage: profile.carriesLevels
-        ? "slider.horizontal.below.square.filled.and.square" : "square.grid.2x2"
+        ? "slider.horizontal.3" : "square.grid.2x2"
     )
     .help("\(profile.name): \(detail)")
     .accessibilityValue(detail)
@@ -684,7 +691,7 @@ private struct SourceListView: View {
 
       // A warm start shows the last session's health, which is not news yet.
       if !store.isWarmingUp {
-        RouteHealthNotice()
+        RouteHealthNotice(listedApps: apps)
       }
 
       // One such app says so on its own row; several get one action for all.
@@ -794,6 +801,9 @@ private struct SourceListView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .wavesSoftScrollEdge()
+        // So a selected first row does not butt against the band above it.
+        // A plain macOS list ignores content margins.
+        .padding(.top, 4)
         // Keyboard operation: arrow keys move the selection (List), and these
         // keys act on the selected row so the mixer is fully drivable without a
         // mouse — including muting, which the borderless button can't reach.
@@ -1190,9 +1200,14 @@ private struct RouteHealthNotice: View {
   @Environment(AppStore.self) private var store
   @Environment(\.wavesTheme) private var theme
   @State private var isShowingDetails = false
+  /// The rows below. A failed one already says what went wrong.
+  let listedApps: [AudioApp]
 
   var body: some View {
     let status = store.session.backendStatus
+    let isSaidOnARow = listedApps.contains {
+      $0.routingState == .error && $0.notes == status.lastError
+    }
     let exhausted = store.session.apps.contains {
       $0.routeHealthContext == .geometryRecoveryExhausted
     }
@@ -1204,7 +1219,7 @@ private struct RouteHealthNotice: View {
         VStack(alignment: .leading, spacing: 1) {
           Text("Some audio needs attention")
             .font(.callout.weight(.semibold))
-          if let detail = status.lastError {
+          if !isSaidOnARow, let detail = status.lastError {
             Text(detail)
               .font(.subheadline)
               .foregroundStyle(.secondary)

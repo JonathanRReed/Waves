@@ -24,7 +24,7 @@ struct SoundWorkspaceView: View {
       .padding(24)
       .frame(maxWidth: .infinity, alignment: .top)
     }
-    .background(WavesBackground())
+    .background(Color(nsColor: .textBackgroundColor))
     .onAppear { consumeEqualizerFocusRequestIfAny() }
     .onChange(of: store.equalizerFocusToken) { _, _ in
       consumeEqualizerFocusRequestIfAny()
@@ -620,17 +620,10 @@ private struct EqualizerBandRow: View {
       Text(band.label)
         .frame(width: 56, alignment: .leading)
 
-      // No `step:`, which makes macOS draw a tick for every half decibel.
-      Slider(
-        value: Binding(
-          get: { Double(gainDB) },
-          set: { onChange(Float(($0 * 2).rounded() / 2)) }
-        ),
-        in: Double(EqualizerSettings.minimumGainDB)...Double(EqualizerSettings.maximumGainDB)
-      )
-      .tint(tint)
-      .accessibilityLabel("\(band.label) gain")
-      .accessibilityValue(formattedGain)
+      slider
+        .tint(tint)
+        .accessibilityLabel("\(band.label) gain")
+        .accessibilityValue(formattedGain)
 
       Text(formattedGain)
         .monospacedDigit()
@@ -638,6 +631,26 @@ private struct EqualizerBandRow: View {
         .frame(width: 64, alignment: .trailing)
     }
     .padding(.vertical, 7)
+  }
+
+  /// A band cuts or boosts, so where macOS can, the fill starts at 0 dB rather
+  /// than reading as a level.
+  @ViewBuilder
+  private var slider: some View {
+    // No `step:`, which makes macOS draw a tick for every half decibel.
+    let gain = Binding(
+      get: { Double(gainDB) },
+      set: { onChange(Float(($0 * 2).rounded() / 2)) }
+    )
+    let range = Double(EqualizerSettings.minimumGainDB)...Double(EqualizerSettings.maximumGainDB)
+    if #available(macOS 26.0, *) {
+      // No label of its own, which would be read before the one set above.
+      Slider(value: gain, in: range, neutralValue: 0) {
+        EmptyView()
+      }
+    } else {
+      Slider(value: gain, in: range)
+    }
   }
 
   private var formattedGain: String {
