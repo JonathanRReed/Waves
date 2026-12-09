@@ -463,7 +463,9 @@ func aMuteTheUserMakesDuringSoloOrACallSurvivesAVolumeEditThatOvertakesIt(during
 @Test func aNewSoloKeepsTheMutesAnEndedSoloCouldNotLift() async throws {
   let first = soloApp("first")
   let stuck = soloApp("stuck")
-  let second = soloApp("second")
+  // Idle, so the first solo mutes only `stuck`: one unmute to fail, no ordering.
+  var second = soloApp("second")
+  second.routingState = .recent
   let fixture = makeTransactionFixture(apps: [first, stuck, second], device: transactionTestDevice())
   let store = fixture.store
 
