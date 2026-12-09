@@ -420,6 +420,33 @@ func aMuteTheUserMakesDuringSoloOrACallSurvivesAVolumeEditThatOvertakesIt(during
 }
 
 @MainActor
+@Test(arguments: [true, false])
+func aUserMuteMadeAroundTheEndOfSoloIsNotUndoneByASoloMuteStillInFlight(muteFirst: Bool) async throws {
+  let target = soloApp("target")
+  let other = soloApp("other", volume: 0.5)
+  let fixture = makeTransactionFixture(apps: [target, other], device: transactionTestDevice())
+  let store = fixture.store
+
+  await fixture.backend.suspendIntent(callNumber: await fixture.backend.recordedIntents().count + 1)
+  store.toggleSolo(for: target)
+  await fixture.backend.waitUntilFirstIntentIsSuspended()
+  // The user mutes the app before solo's own mute has come back, just before
+  // or just after solo ends.
+  if muteFirst {
+    store.setMuted(true, for: try #require(store.session.apps.first { $0.logicalID == other.logicalID }))
+    store.endSolo()
+  } else {
+    store.endSolo()
+    store.setMuted(true, for: try #require(store.session.apps.first { $0.logicalID == other.logicalID }))
+  }
+  await fixture.backend.resumeFirstIntent()
+  await settleSolo(store)
+
+  #expect(muted(store) == ["other"], "the user's newer mute must stand")
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.isMuted == true)
+}
+
+@MainActor
 @Test func aSoloUnmuteThatFailsStaysSolosSoALaterEditDoesNotSaveIt() async throws {
   let target = soloApp("target")
   let other = soloApp("other", volume: 0.5)

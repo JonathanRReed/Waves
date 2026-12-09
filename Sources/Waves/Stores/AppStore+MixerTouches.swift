@@ -227,7 +227,9 @@ extension AppStore {
     for appID in appIDs {
       guard let index = session.apps.firstIndex(matchingAppKey: appID),
         session.apps[index].isMuted,
-        appIntentCoordinator.ownsAutomaticMute(for: appID)
+        appIntentCoordinator.ownsAutomaticMute(for: appID),
+        // The user's own mute is on its way; it takes the mute over from solo.
+        !appIntentCoordinator.hasPendingMuteTakeover(for: appID)
       else { continue }
       let app = session.apps[index]
       if let spared = callMuteSparedAppIDs, app.category == .media, !spared.contains(appID) {

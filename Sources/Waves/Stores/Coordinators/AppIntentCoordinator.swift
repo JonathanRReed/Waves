@@ -552,6 +552,12 @@ final class AppIntentCoordinator {
     pendingMuteTakeovers[appID] = generation
   }
 
+  /// Whether the user's own mute change is on its way and will take the mute
+  /// over from a call or solo when it lands.
+  func hasPendingMuteTakeover(for appID: String) -> Bool {
+    pendingMuteTakeovers[appID] != nil
+  }
+
   /// Whether the result for `generation` carries a pending user mute change.
   /// Either way that change is settled by it.
   func settleMuteTakeover(for appID: String, generation: UInt64) -> Bool {
