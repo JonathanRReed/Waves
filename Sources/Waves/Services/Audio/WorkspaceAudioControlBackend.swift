@@ -1761,6 +1761,10 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
 
     try ensureRouteWorkCurrent(generationContext, repairContext)
     logger.error("Giving up on managed route for \(app.displayName) after \(maxRetries) attempts: \(lastError?.localizedDescription ?? "unknown error")")
+    // A missing output is not a permission problem; say what is actually wrong.
+    if let target = app.targetDeviceUID, !availableDeviceUIDs().contains(target) {
+      throw chosenOutputUnavailableError(for: app)
+    }
     throw BackendError.managedRouteUnavailable(
       "Waves couldn't take over audio for \(app.displayName). If this keeps happening, check that Waves is allowed in System Settings › Privacy & Security › Screen & System Audio Recording, under System Audio Recording Only."
     )
@@ -1803,11 +1807,7 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       // marks the route .error) rather than silently falling back.
       let outputDeviceUID: String
       if let target = app.targetDeviceUID {
-        guard isDeviceAvailable(uid: target) else {
-          throw BackendError.managedRouteUnavailable(
-            "The chosen output device for \(app.displayName) is unavailable. Pick another in the app's Output Device menu."
-          )
-        }
+        guard isDeviceAvailable(uid: target) else { throw chosenOutputUnavailableError(for: app) }
         outputDeviceUID = target
       } else {
         outputDeviceUID = try currentDefaultOutputDeviceUID()

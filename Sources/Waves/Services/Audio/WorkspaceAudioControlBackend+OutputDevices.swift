@@ -159,6 +159,12 @@ extension WorkspaceAudioControlBackend {
     try validateLegacyApplyResult(result)
   }
 
+  func chosenOutputUnavailableError(for app: AudioApp) -> BackendError {
+    .managedRouteUnavailable(
+      "The chosen output device for \(app.displayName) is unavailable. Pick another in the app's Output Device menu."
+    )
+  }
+
   func isDeviceAvailable(uid: String) -> Bool {
     allDeviceIDs().contains { OutputDeviceInventory.deviceUID($0) == uid }
   }
@@ -370,7 +376,7 @@ extension WorkspaceAudioControlBackend {
     await performDeviceChangePass(changes: changes)
   }
 
-  private func availableDeviceUIDs() -> Set<String> {
+  func availableDeviceUIDs() -> Set<String> {
     if let deviceInventoryProvider { return Set(deviceInventoryProvider().values) }
     return Set(allDeviceIDs().compactMap(OutputDeviceInventory.deviceUID))
   }
@@ -451,9 +457,7 @@ extension WorkspaceAudioControlBackend {
       let targetIsAvailable = availableUIDs.contains(targetDeviceUID)
 
       if isActivelyManaged, !targetIsAvailable {
-        let error = BackendError.managedRouteUnavailable(
-          "The chosen output device for \(app.displayName) is unavailable. Pick another in the app's Output Device menu."
-        )
+        let error = chosenOutputUnavailableError(for: app)
         lastError = error.localizedDescription
         guard releaseRoute(runtimeID: app.id, reason: error.localizedDescription) == .released else { continue }
         if let index = snapshot.apps.firstIndex(where: { $0.id == app.id || $0.logicalID == app.logicalID }) {

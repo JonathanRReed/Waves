@@ -1047,6 +1047,19 @@ func everyDisposalLeavesTheAppAudibleOneWayOrTheOther(_ path: DisposalPath, _ fa
   }
 }
 
+@Test func aRouteThatCannotBeBuiltOnAMissingOutputSaysSo() async throws {
+  let fixture = RouteFixture(apps: [routeTestApp(volume: 1, routingState: .recent)])
+  fixture.inventory.set([10: "builtin"])
+  fixture.events.failNextCreations(3)
+
+  let result = await fixture.backend.applyAppIntent(
+    routeIntent(appID: "app.a", volume: 0.3, generation: 1, targetDeviceUID: "usb-dac")
+  )
+
+  #expect(result.outcome == .failed)
+  #expect(result.detail?.contains("chosen output device for App app.a is unavailable") == true)
+}
+
 @Test func aRouteThatCouldNotBeHandedBackFollowsTheUserAndCanBeReleasedLater() async throws {
   let fixture = RouteFixture(apps: [routeTestApp(volume: 0.5, targetDeviceUID: "usb-dac")])
   try await fixture.installInitialRoutes()
