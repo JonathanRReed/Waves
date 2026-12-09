@@ -10,6 +10,21 @@ import WavesAudioCore
 struct AppToast: Identifiable, Equatable {
   enum Action {
     case retryProfiles
+    case turnOnURLLinks
+
+    var title: String {
+      switch self {
+      case .retryProfiles: "Retry"
+      case .turnOnURLLinks: "Turn On"
+      }
+    }
+
+    var accessibilityLabel: String {
+      switch self {
+      case .retryProfiles: "Retry saving profiles"
+      case .turnOnURLLinks: "Turn on Waves links"
+      }
+    }
   }
   enum Kind {
     case success

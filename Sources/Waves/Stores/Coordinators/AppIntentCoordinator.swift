@@ -85,6 +85,8 @@ final class AppIntentCoordinator {
   private var durableMutationGenerations: [String: UInt64] = [:]
   private var devicePresetMutationGenerations: [String: UInt64] = [:]
   private var automaticMuteOwners: Set<String> = []
+  /// The generation of a user mute change still on its way, keyed by app.
+  private var pendingMuteTakeovers: [String: UInt64] = [:]
   private var isShutDown = false
 
   var lifecycleSnapshot: AppIntentCoordinatorLifecycleSnapshot {
@@ -260,6 +262,10 @@ final class AppIntentCoordinator {
       generation: currentGenerations[appID] ?? 0,
       task: task
     )
+  }
+
+  func hasTransactionInFlight(for appID: String) -> Bool {
+    currentAppTaskTokens[appID] != nil
   }
 
   func settleAppTask(token: UUID) {
@@ -448,6 +454,11 @@ final class AppIntentCoordinator {
 
   func beginProfile(affectedAppIDs: Set<String>) -> UInt64 {
     let generation = allocateGeneration()
+    // The profile this replaces stops changing apps, whichever way each is
+    // sent: only a batch the backend applies itself sees a newer batch.
+    if let replaced = currentProfileGeneration {
+      profileTasks[replaced]?.cancel()
+    }
     currentProfileGeneration = generation
     for appID in affectedAppIDs {
       cancelCurrentAppTask(for: appID)
@@ -534,12 +545,29 @@ final class AppIntentCoordinator {
     automaticMuteOwners.contains(appID)
   }
 
+  /// The user's own mute change, sent as `generation`, takes over a call or
+  /// solo mute once it lands, even if a later edit that carries it lands
+  /// instead.
+  func beginMuteTakeover(for appID: String, generation: UInt64) {
+    pendingMuteTakeovers[appID] = generation
+  }
+
+  /// Whether the result for `generation` carries a pending user mute change.
+  /// Either way that change is settled by it.
+  func settleMuteTakeover(for appID: String, generation: UInt64) -> Bool {
+    guard let pending = pendingMuteTakeovers[appID], pending <= generation else { return false }
+    pendingMuteTakeovers.removeValue(forKey: appID)
+    return true
+  }
+
   func retainAutomaticMuteOwners(in appIDs: Set<String>) {
     automaticMuteOwners = automaticMuteOwners.intersection(appIDs)
+    pendingMuteTakeovers = pendingMuteTakeovers.filter { appIDs.contains($0.key) }
   }
 
   func clearAutomaticMuteOwners() {
     automaticMuteOwners.removeAll()
+    pendingMuteTakeovers.removeAll()
   }
 
   func retainAppState(in appIDs: Set<String>) {
@@ -578,6 +606,7 @@ final class AppIntentCoordinator {
     cancelVolumeDebounce(for: appID)
     cancelEqualizerDebounce(for: appID)
     automaticMuteOwners.remove(appID)
+    pendingMuteTakeovers.removeValue(forKey: appID)
   }
 
   func drain() async {
@@ -622,7 +651,7 @@ final class AppIntentCoordinator {
     pendingVolumeTargets.removeAll()
     optimisticProjections.removeAll()
     currentProfileGeneration = nil
-    automaticMuteOwners.removeAll()
+    clearAutomaticMuteOwners()
     return AppIntentCoordinatorSettlingTasks(
       appTransactions: appTransactions,
       mutations: mutations

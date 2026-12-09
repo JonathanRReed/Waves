@@ -1272,7 +1272,7 @@ final class PerAppTapController: @unchecked Sendable {
     let inputOffset = tapInputStreamOffset
     let sampleFormat = audioFormatPlan.sampleFormat
 
-    for index in outputBuffers.indices {
+    for index in 0..<outputBuffers.count {
       let outputBuffer = outputBuffers[index]
       let bufferChannelCount = max(1, Int(outputBuffer.mNumberChannels))
       let currentChannelOffset = channelOffset
@@ -1383,7 +1383,8 @@ final class PerAppTapController: @unchecked Sendable {
   // REALTIME_CALLBACK_AUDIT_BEGIN zeroOutput
   private func zeroOutput(_ outOutputData: UnsafeMutablePointer<AudioBufferList>) {
     let buffers = UnsafeMutableAudioBufferListPointer(outOutputData)
-    for buffer in buffers {
+    for index in 0..<buffers.count {
+      let buffer = buffers[index]
       guard let data = buffer.mData else { continue }
       memset(data, 0, Int(buffer.mDataByteSize))
     }

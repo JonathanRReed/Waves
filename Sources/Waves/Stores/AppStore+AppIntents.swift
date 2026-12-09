@@ -181,6 +181,9 @@ extension AppStore {
         generation: start.intent.generation
       )
     }
+    if releasesAutomaticMuteOnAcceptance {
+      appIntentCoordinator.beginMuteTakeover(for: appID, generation: start.intent.generation)
+    }
     if let projection = start.projection {
       applyOptimisticProjection(projection, toAppID: appID)
     }
@@ -208,7 +211,6 @@ extension AppStore {
         persistencePolicy: persistencePolicy,
         deviceIDAtSubmission: deviceIDAtSubmission,
         feedbackPolicy: feedbackPolicy,
-        releasesAutomaticMuteOnAcceptance: releasesAutomaticMuteOnAcceptance,
         performanceRecorder: performanceRecorder
       )
     }
@@ -240,7 +242,6 @@ extension AppStore {
     persistencePolicy: AppIntentPersistencePolicy,
     deviceIDAtSubmission: String?,
     feedbackPolicy: AppIntentFeedbackPolicy,
-    releasesAutomaticMuteOnAcceptance: Bool,
     performanceRecorder: LaunchPerformanceRecorder?
   ) async -> AppIntentApplyResult {
     let intent = start.intent
@@ -264,6 +265,7 @@ extension AppStore {
         detail: "A newer AppStore transaction superseded this result."
       )
     case .backendGenerationMismatch:
+      _ = appIntentCoordinator.settleMuteTakeover(for: appID, generation: intent.generation)
       performanceRecorder?.controlFinished(
         appID: appID,
         generation: intent.generation,
@@ -316,11 +318,14 @@ extension AppStore {
       isTransient: isTransient
     )
 
+    // A superseded user mute change rides on this later result.
+    let takesOverAutomaticMute = appIntentCoordinator.settleMuteTakeover(
+      for: appID, generation: intent.generation)
     let persistenceResult: AcceptedIntentPersistenceResult
     if backendResult.outcome == .applied || backendResult.outcome == .noChange {
       // A call or solo mute ends when the user's own mute takes over, or once
       // the app is confirmed audible again.
-      if releasesAutomaticMuteOnAcceptance || backendResult.resultingApp?.isMuted == false {
+      if takesOverAutomaticMute || backendResult.resultingApp?.isMuted == false {
         appIntentCoordinator.releaseAutomaticMute(for: appID)
       }
       appIntentCoordinator.recordConfirmedEqualizer(intent.equalizerSettings, for: appID)

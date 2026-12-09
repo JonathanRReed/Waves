@@ -5,7 +5,23 @@ import WavesAudioCore
 private final class DurableProfilesSaveOutcome {
   var error: Error?
   var savedCurrentSnapshot = false
-  var isComplete = false
+  private(set) var isComplete = false
+  private var resume: CheckedContinuation<Void, Never>?
+
+  /// Returns once the write that covers this snapshot lands, not when the
+  /// runner finishes the later writes queued behind it.
+  func wait() async {
+    guard !isComplete else { return }
+    await withCheckedContinuation { resume = $0 }
+  }
+
+  func complete(error: Error? = nil) {
+    guard !isComplete else { return }
+    self.error = error
+    isComplete = true
+    resume?.resume()
+    resume = nil
+  }
 }
 
 struct AppStorePersistenceFailure: Equatable, Sendable {
@@ -166,14 +182,7 @@ final class AppStorePersistenceCoordinator {
     let outcome = DurableProfilesSaveOutcome()
     let generation = queueProfiles(snapshot, durableOutcome: outcome)
     defer { durableProfilesOutcomes.removeValue(forKey: generation) }
-    while !outcome.isComplete {
-      guard let task = profilesTask else {
-        outcome.error = CancellationError()
-        outcome.isComplete = true
-        break
-      }
-      await task.value
-    }
+    await outcome.wait()
     if let error = outcome.error { throw error }
     return outcome.savedCurrentSnapshot
   }
@@ -211,8 +220,7 @@ final class AppStorePersistenceCoordinator {
     }
     profilesTask = nil
     for outcome in durableProfilesOutcomes.values {
-      outcome.error = CancellationError()
-      outcome.isComplete = true
+      outcome.complete(error: CancellationError())
     }
     durableProfilesOutcomes.removeAll()
     return tasks
@@ -271,16 +279,13 @@ final class AppStorePersistenceCoordinator {
         try await profileStore.save(snapshot)
         if let outcome = durableProfilesOutcomes[generation] {
           outcome.savedCurrentSnapshot = generation == profilesSaveGeneration
-          outcome.isComplete = true
+          outcome.complete()
         }
       } catch {
         if generation == profilesSaveGeneration {
           pendingProfiles = snapshot
           pendingProfilesGeneration = generation
-          if let outcome = durableProfilesOutcomes[generation] {
-            outcome.error = error
-            outcome.isComplete = true
-          }
+          durableProfilesOutcomes[generation]?.complete(error: error)
           recordFailure(
             store: .profiles,
             error: error,
@@ -288,9 +293,7 @@ final class AppStorePersistenceCoordinator {
           )
           return
         }
-        if let outcome = durableProfilesOutcomes[generation] {
-          outcome.isComplete = true
-        }
+        durableProfilesOutcomes[generation]?.complete()
       }
     }
   }
@@ -302,10 +305,8 @@ final class AppStorePersistenceCoordinator {
   ) -> UInt64 {
     profilesSaveGeneration &+= 1
     let generation = profilesSaveGeneration
-    if let supersededGeneration = pendingProfilesGeneration,
-      let superseded = durableProfilesOutcomes[supersededGeneration]
-    {
-      superseded.isComplete = true
+    if let supersededGeneration = pendingProfilesGeneration {
+      durableProfilesOutcomes[supersededGeneration]?.complete()
     }
     pendingProfiles = snapshot
     pendingProfilesGeneration = generation

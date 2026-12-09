@@ -55,6 +55,16 @@ import WavesAudioCore
   #expect(snapshot.overflowFocus == .running)
 }
 
+@Test func aPlayingPinnedAppBeyondTheBudgetKeepsARow() {
+  let pinned = (1...7).map { menuBarApp("p\($0)", pinned: true) }
+  let playing = menuBarApp("p8", pinned: true, state: .live)
+
+  let snapshot = menuBarList(pinned + [playing, menuBarApp("recent", state: .recent)])
+
+  #expect(snapshot.items.map(\.id) == ["p1", "p2", "p3", "p4", "p5", "p6", "p8"])
+  #expect(snapshot.hiddenCount == 2)
+}
+
 @Test func overflowFocusUsesTheHiddenGroup() {
   let snapshot = menuBarList((1...8).map { menuBarApp("p\($0)", pinned: true) })
 

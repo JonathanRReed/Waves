@@ -81,6 +81,7 @@ enum DiagnosticsExportFormatter {
     waveLinkBridge: WaveLinkBridgeStatus? = nil,
     persistenceFailureCount: Int,
     lastPersistenceError: String?,
+    recoveredStoreFiles: [RecoveredStoreFile] = [],
     shutdownResult: AppShutdownResult?,
     previousShutdown: ShutdownReport? = nil,
     callDetection: CallDetectionDiagnostics? = nil,
@@ -126,6 +127,11 @@ enum DiagnosticsExportFormatter {
     lines.append("Persistence")
     lines.append("Failure count this process: \(max(0, persistenceFailureCount))")
     lines.append("Last failure [error text]: \(boundedOptional(lastPersistenceError, maximumLength: 1_000))")
+    for recovery in recoveredStoreFiles {
+      let original = recovery.backupURL.map { "original kept as \(bounded($0.lastPathComponent, maximumLength: 256))" }
+      lines.append(
+        "Recovered unreadable file: \(recovery.store.rawValue), \(original ?? "original could not be kept")")
+    }
 
     appendCallDetection(callDetection, to: &lines)
     appendWaveLinkBridge(waveLinkBridge, to: &lines)

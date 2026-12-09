@@ -278,21 +278,59 @@ private final class GatedDevicePresetsStore: DeviceVolumePresetsPersisting, @unc
     try? await coordinator.saveDevicePresetsDurably(DeviceVolumePresets())
     finished = true
   }
-  await waitFor { presets.suspendedCount == 1 }
+  await waitFor { presets.gates.suspendedCount == 1 }
   // A background write queues behind it and is slow to land.
   coordinator.enqueueDevicePresets(DeviceVolumePresets())
-  presets.resumeNext()
-  await waitFor { presets.suspendedCount == 1 && presets.savedCount == 1 }
+  presets.gates.resumeNext()
+  await waitFor { presets.gates.suspendedCount == 1 && presets.gates.savedCount == 1 }
   await waitFor { finished }
   #expect(finished, "the caller waited on a write it does not need")
 
-  presets.resumeNext()
+  presets.gates.resumeNext()
   await durableSave.value
   await coordinator.drain()
 }
 
+@MainActor
+@Test func aProfileSaveReturnsOnceItsOwnWriteLandsNotAfterLaterOnes() async {
+  let profiles = SteppedProfilesStore()
+  let coordinator = AppStorePersistenceCoordinator(
+    preferencesStore: TransactionPreferencesStore(),
+    profileStore: profiles,
+    sessionStore: TransactionSessionStore(),
+    devicePresetsStore: TransactionDevicePresetsStore(),
+    initialPreferences: UserPreferences(),
+    initialDevicePresets: DeviceVolumePresets()
+  )
+  var finished = false
+  let durableSave = Task { @MainActor in
+    _ = try? await coordinator.saveProfilesDurably([Profile(name: "First", entries: [])])
+    finished = true
+  }
+  await waitFor { profiles.gates.suspendedCount == 1 }
+  // A later profile edit queues behind it and is slow to land.
+  coordinator.enqueueProfiles([Profile(name: "Second", entries: [])])
+  profiles.gates.resumeNext()
+  await waitFor { profiles.gates.suspendedCount == 1 && profiles.gates.savedCount == 1 }
+  await waitFor { finished }
+  #expect(finished, "the caller waited on a write it does not need")
+
+  profiles.gates.resumeNext()
+  await durableSave.value
+  await coordinator.drain()
+}
+
+private final class SteppedProfilesStore: ProfilesPersisting, @unchecked Sendable {
+  let gates = SaveGates()
+
+  func load(defaults: [Profile]) -> [Profile] { defaults }
+  func save(_ profiles: [Profile]) async throws { await gates.pass() }
+  func flush() async throws {}
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
+}
+
 /// Holds every save until the test lets it through, one at a time.
-private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
+private final class SaveGates: @unchecked Sendable {
   private let lock = NSLock()
   private var gates: [CheckedContinuation<Void, Never>] = []
   private var saves = 0
@@ -300,9 +338,7 @@ private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @u
   var suspendedCount: Int { lock.withLock { gates.count } }
   var savedCount: Int { lock.withLock { saves } }
 
-  func load() -> DeviceVolumePresets { DeviceVolumePresets() }
-
-  func save(_ presets: DeviceVolumePresets) async throws {
+  func pass() async {
     await withCheckedContinuation { continuation in
       lock.withLock { gates.append(continuation) }
     }
@@ -313,7 +349,13 @@ private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @u
     let gate = lock.withLock { gates.isEmpty ? nil : gates.removeFirst() }
     gate?.resume()
   }
+}
 
+private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
+  let gates = SaveGates()
+
+  func load() -> DeviceVolumePresets { DeviceVolumePresets() }
+  func save(_ presets: DeviceVolumePresets) async throws { await gates.pass() }
   func flush() async throws {}
   func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
@@ -390,6 +432,28 @@ private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @u
 
   #expect(!(await fixture.backend.recordedIntents()).contains { $0.appID == second.logicalID })
   #expect(store.session.apps.first { $0.logicalID == second.logicalID }?.isMuted == false)
+}
+
+@MainActor
+@Test func anAutomatedProfileStopsAnOlderProfileStillBeingApplied() async {
+  let first = transactionTestApp(id: "first.app", pid: 1, desiredVolume: 0.8)
+  let other = transactionTestApp(id: "other.app", pid: 3, desiredVolume: 0.8)
+  let fixture = makeTransactionFixture(
+    apps: [first, other], device: transactionTestDevice(), suspendFirstProfile: true)
+  let store = fixture.store
+
+  // A level-only profile goes to the backend as one batch.
+  store.applyProfile(Profile(name: "Meeting", entries: [ProfileEntry(appID: first.logicalID, desiredVolume: 0.2)]))
+  await fixture.backend.waitUntilFirstProfileIsSuspended()
+  store.applyProfile(
+    Profile(name: "Focus", entries: [ProfileEntry(appID: other.logicalID, desiredVolume: 0.5)]),
+    purpose: .automation)
+  await waitFor { await fixture.backend.recordedIntents().contains { $0.appID == other.logicalID } }
+  await fixture.backend.resumeFirstProfile()
+  await settle(store)
+
+  #expect(await fixture.backend.currentSnapshot().apps.first { $0.logicalID == first.logicalID }?.desiredVolume == 0.8)
+  #expect(store.session.apps.first { $0.logicalID == other.logicalID }?.desiredVolume == 0.5)
 }
 
 @MainActor
@@ -482,6 +546,7 @@ private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @u
   )
 
   #expect(store.recoveredStoreFiles == [RecoveredStoreFile(store: .deviceVolumePresets, backupURL: nil)])
+  #expect(store.diagnosticsExportText.contains("Recovered unreadable file: deviceVolumePresets, original could not be kept"))
 }
 
 private final class RecoveringDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
