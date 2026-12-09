@@ -8,42 +8,14 @@ typealias ControlRequestHandler =
     ControlCommandHandler.Session
   ) async -> ControlCommandHandler.HandlingResult
 
+typealias ControlRequestPreparation =
+  @MainActor (ControlRequest, ControlCommandHandler.Session) -> ControlCommandHandler.PreparedRequest
+
 struct ControlConnectionTimeouts: Sendable {
   let handshake: Duration
   let idle: Duration
 
   static let production = ControlConnectionTimeouts(handshake: .seconds(5), idle: .seconds(30))
-}
-
-/// Deterministic deadline policy used by socket timers and tests. `nil` means
-/// a subscribed connection remains persistent until another transport event.
-struct ControlConnectionDeadline: Equatable {
-  private(set) var expiresAt: TimeInterval?
-  private let handshakeInterval: TimeInterval
-  private let idleInterval: TimeInterval
-
-  init(timeouts: ControlConnectionTimeouts) {
-    handshakeInterval = Self.seconds(timeouts.handshake)
-    idleInterval = Self.seconds(timeouts.idle)
-  }
-
-  mutating func begin(now: TimeInterval) {
-    expiresAt = now + handshakeInterval
-  }
-
-  mutating func recordValidActivity(
-    didHandshake: Bool,
-    isSubscribed: Bool,
-    now: TimeInterval
-  ) {
-    guard didHandshake else { return }
-    expiresAt = isSubscribed ? nil : now + idleInterval
-  }
-
-  private static func seconds(_ duration: Duration) -> TimeInterval {
-    let components = duration.components
-    return TimeInterval(components.seconds) + TimeInterval(components.attoseconds) / 1e18
-  }
 }
 
 enum ControlWriteResult: Equatable {
@@ -113,7 +85,7 @@ final class ControlConnection {
 
   private nonisolated let logger = Logger(subsystem: "com.jonathanreed.Waves", category: "Control")
   private nonisolated let fd: Int32
-  private let requestHandler: ControlRequestHandler
+  private let prepareRequest: ControlRequestPreparation
   private let timeouts: ControlConnectionTimeouts
   let peerProcessID: pid_t
   private let canSubscribe: () -> Bool
@@ -137,7 +109,7 @@ final class ControlConnection {
   init(
     fd: Int32,
     peerProcessID: pid_t,
-    requestHandler: @escaping ControlRequestHandler,
+    prepareRequest: @escaping ControlRequestPreparation,
     timeouts: ControlConnectionTimeouts = .production,
     canSubscribe: @escaping () -> Bool,
     now: @escaping () -> TimeInterval = ControlConnection.defaultClock
@@ -146,7 +118,7 @@ final class ControlConnection {
     admission = ControlInboundAdmission(now: now())
     self.fd = fd
     self.peerProcessID = peerProcessID
-    self.requestHandler = requestHandler
+    self.prepareRequest = prepareRequest
     self.timeouts = timeouts
     self.canSubscribe = canSubscribe
 
@@ -230,6 +202,7 @@ final class ControlConnection {
     }
 
     for line in lines {
+      guard !isClosed else { return }
       switch admission.classify(line, now: now()) {
       case let .failure(id, error, shouldClose):
         if shouldClose {
@@ -259,26 +232,35 @@ final class ControlConnection {
   }
 
   private func processNextRequestIfNeeded() {
-    guard !isClosed, !isHandlingRequest, let request = pendingRequests.first else { return }
-    isHandlingRequest = true
-    let priorSession = session
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let result = await self.requestHandler(request, priorSession)
-      guard !self.isClosed else { return }
-      let startedSubscription = !priorSession.isSubscribed && result.session.isSubscribed
-      if startedSubscription, !self.canSubscribe() {
-        self.session = priorSession
-        self.send(.failure(id: request.id, .rateLimited))
-      } else {
-        self.session = result.session
-        self.send(result.response)
+    guard !isHandlingRequest else { return }
+    while !isClosed, let request = pendingRequests.first {
+      switch prepareRequest(request, session) {
+      case let .immediate(result):
+        finishRequest(request, result: result)
+      case let .deferred(resolve):
+        isHandlingRequest = true
+        Task { @MainActor [weak self] in
+          guard self?.isClosed == false else { return }
+          let result = await resolve()
+          guard let self, !self.isClosed else { return }
+          self.finishRequest(request, result: result)
+          self.isHandlingRequest = false
+          self.processNextRequestIfNeeded()
+        }
+        return
       }
-      if self.session.didHandshake { self.scheduleActivityDeadline() }
-      _ = self.pendingRequests.removeFirst()
-      self.isHandlingRequest = false
-      self.processNextRequestIfNeeded()
     }
+  }
+
+  private func finishRequest(_ request: ControlRequest, result: ControlCommandHandler.HandlingResult) {
+    if !session.isSubscribed, result.session.isSubscribed, !canSubscribe() {
+      send(.failure(id: request.id, .rateLimited))
+    } else {
+      session = result.session
+      send(result.response)
+    }
+    if session.didHandshake { scheduleActivityDeadline() }
+    pendingRequests.removeFirst()
   }
 
   // MARK: Deadlines

@@ -1,17 +1,10 @@
 import SwiftUI
 
-/// The menu bar still names a style; there is only the compact one.
-enum PrivacySetupSurfaceStyle: Equatable {
-  case compact
-}
-
 /// Stands in for the mixer until audio is running: finish setup, wait for the
 /// start, or retry a failed one. Used by the menu bar and Settings > Setup.
 struct PrivacySetupSurface: View {
   @Environment(AppStore.self) private var store
   @Environment(\.wavesTheme) private var theme
-
-  init(style _: PrivacySetupSurfaceStyle = .compact) {}
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {

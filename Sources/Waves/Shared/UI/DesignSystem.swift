@@ -19,10 +19,6 @@ enum WavesDesign {
 
   static let accent = compatibilityTheme.accent
 
-  /// A slightly richer cyan→teal sweep for fills and the wave mark, so the
-  /// signal reads as a crafted gradient rather than flat neon.
-  static let accentGradient = compatibilityTheme.accentGradient
-
   static let warning = Color.orange
   static let error = Color.red
   /// The "done / healthy" hue (route recovered, onboarding complete, success
@@ -221,43 +217,6 @@ private struct WavesContentCardModifier: ViewModifier {
   }
 }
 
-/// A compact, scannable section header used above grouped lists in the menu bar
-/// and editors.
-struct WavesSectionHeader: View {
-  let title: String
-  var systemImage: String?
-  var trailing: AnyView?
-
-  init(_ title: String, systemImage: String? = nil, trailing: AnyView? = nil) {
-    self.title = title
-    self.systemImage = systemImage
-    self.trailing = trailing
-  }
-
-  var body: some View {
-    HStack(spacing: 6) {
-      if let systemImage {
-        Image(systemName: systemImage)
-          .font(.caption2)
-          .foregroundStyle(.tertiary)
-      }
-      Text(title.uppercased())
-        .font(.caption2.weight(.semibold))
-        .tracking(0.6)
-        .foregroundStyle(.secondary)
-      Spacer(minLength: 0)
-      if let trailing {
-        trailing
-      }
-    }
-  }
-}
-
-/// Single source of truth for a diagnostics check's color/symbol/status word —
-/// previously reimplemented separately in the Diagnostics settings
-/// `DiagnosticsCheckRow` and the main window's `DiagnosticsPanel`, which read
-/// the same `store.diagnostics.checks` data but could have drifted in styling
-/// since neither referenced the other.
 extension DiagnosticsStatus {
   var color: Color {
     switch self {

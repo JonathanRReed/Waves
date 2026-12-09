@@ -70,9 +70,7 @@ final class SessionStore: @unchecked Sendable {
   }
 
   private static func persistencePayload(from snapshot: AudioSessionSnapshot) -> AudioSessionSnapshot {
-    // Manual mapping excludes iconTIFFData from session persistence for space
-    // efficiency. Icon data is large and can be regenerated on app launch. If
-    // AudioApp fields are added, they must be mapped here.
+    // Omit artwork because discovery can regenerate it.
     AudioSessionSnapshot(
       apps: snapshot.apps.map { app in
         AudioApp(
@@ -85,8 +83,6 @@ final class SessionStore: @unchecked Sendable {
           iconTIFFData: nil,
           category: app.category,
           isActive: app.isActive,
-          peakLevel: app.peakLevel,
-          rmsLevel: app.rmsLevel,
           desiredVolume: app.desiredVolume,
           appliedVolume: app.appliedVolume,
           isMuted: app.isMuted,

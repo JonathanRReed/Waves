@@ -897,6 +897,43 @@ import WavesAudioCore
   #expect(failed.rows.map(\.outcome) == [.failed])
 }
 
+@Test(arguments: [true, false])
+func aSupersededBackendProfileDoesNotChangeItsRemainingApps(cancelOlderProfile: Bool) async {
+  let first = managedTestApp(desiredVolume: 0.4)
+  let later = AudioApp(
+    id: "later.runtime", logicalID: "later.app", displayName: "Later",
+    category: .media, desiredVolume: 0.4, routingState: .managed, compatibility: .supported)
+  let gate = IntentRouteSuspensionGate()
+  let backend = WorkspaceAudioControlBackend(
+    testingSnapshot: testSnapshot(apps: [first, later]),
+    intentRouteApplyOverride: { app, _ in
+      if app.logicalID == first.logicalID, app.desiredVolume == 0.2 { await gate.suspend() }
+    }
+  )
+  let laterID = later.logicalID
+  let older = Task {
+    await backend.applyProfileWithResults(
+      Profile(
+        name: "Older",
+        entries: [
+          ProfileEntry(appID: first.logicalID, desiredVolume: 0.2),
+          ProfileEntry(appID: laterID, isMuted: true),
+        ]),
+      generation: 10)
+  }
+  await gate.waitUntilSuspended()
+  if cancelOlderProfile {
+    older.cancel()
+  } else {
+    _ = await backend.applyProfileWithResults(
+      Profile(name: "Newer", entries: [ProfileEntry(appID: first.logicalID, desiredVolume: 0.8)]), generation: 11)
+  }
+  await gate.resume()
+  let result = await older.value
+  #expect(result.rows.last?.outcome == .superseded)
+  #expect(await backend.currentSnapshot().apps.first { $0.logicalID == laterID }?.isMuted == false)
+}
+
 @Test func workspaceProfileResultsAreOrderedAndLegacyProfileSurfacesFailures() async {
   let supported = managedTestApp(desiredVolume: 0.4)
   let unsupported = AudioApp(

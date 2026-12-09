@@ -2,15 +2,6 @@ import AppKit
 import Foundation
 import WavesAudioCore
 
-/// Turns decoded control requests into `AppStore` calls.
-///
-/// Every mutating command goes through the *same* public store entry points the
-/// UI uses — `setDesiredVolume` / `commitDesiredVolume` / `setMuted` /
-/// `setVolumeBoost` / `applyProfile` / `refresh`. Nothing
-/// here reaches into the backend directly. That is the whole point: a change
-/// made from a dial gets identical optimistic projection, persistence, route
-/// recovery and generation handling to a change made with the mouse, so there is
-/// exactly one code path to reason about and to have already tested.
 @MainActor
 struct ControlCommandHandler {
   let store: AppStore
@@ -28,48 +19,70 @@ struct ControlCommandHandler {
     var isSubscribed = false
   }
 
+  enum PreparedRequest {
+    case immediate(HandlingResult)
+    case deferred(@MainActor () async -> HandlingResult)
+
+    @MainActor func result() async -> HandlingResult {
+      switch self {
+      case let .immediate(result): result
+      case let .deferred(resolve): await resolve()
+      }
+    }
+  }
+
   func handle(_ request: ControlRequest, session: Session) async -> HandlingResult {
-    var session = session
+    await prepare(request, session: session).result()
+  }
+
+  func prepare(_ request: ControlRequest, session: Session) -> PreparedRequest {
     if let error = testingPreflightFailure?(request) {
-      return HandlingResult(response: .failure(id: request.id, error), session: session)
+      return .immediate(result(.failure(id: request.id, error), session: session))
     }
     guard store.preferences.enableExternalControl else {
-      return HandlingResult(response: .failure(id: request.id, .notPermitted), session: session)
+      return .immediate(result(.failure(id: request.id, .notPermitted), session: session))
     }
-
-    // The handshake is the only command allowed before one has happened, so a
-    // client cannot skip version negotiation and then be surprised by a
-    // response shape it does not understand.
     guard request.cmd == .hello || session.didHandshake else {
-      return HandlingResult(response: .failure(id: request.id, .malformedRequest), session: session)
+      return .immediate(result(.failure(id: request.id, .malformedRequest), session: session))
     }
 
-    var response: ControlResponse
+    var updatedSession = session
+    let response: ControlResponse
     switch request.cmd {
     case .hello:
-      response = handleHello(request, session: &session)
+      response = handleHello(request, session: &updatedSession)
     case .subscribe:
-      session.isSubscribed = true
+      updatedSession.isSubscribed = true
       response = .success(id: request.id)
     case .unsubscribe:
-      session.isSubscribed = false
+      updatedSession.isSubscribed = false
       response = .success(id: request.id)
     case .listApps:
       response = handleListApps(request)
-    case .getIcon:
-      response = await handleGetIcon(request)
     case .setVolume, .adjustVolume, .setMute, .toggleMute:
-      response = await handleMutation(request)
-    case .setBoost:
-      response = await handleSetBoost(request)
+      let (accepted, transaction) = beginMutation(request)
+      if request.confirm == true, let transaction {
+        return .deferred { await result(confirmMutation(accepted, transaction: transaction), session: session) }
+      }
+      response = accepted
     case .listProfiles:
-      response = .success(id: request.id)
-      response.profiles = store.profiles.map(\.name)
+      var profiles = ControlResponse.success(id: request.id)
+      profiles.profiles = store.profiles.map(\.name)
+      response = profiles
+    case .getIcon:
+      return .deferred { await result(handleGetIcon(request), session: session) }
+    case .setBoost:
+      return .deferred { await result(handleSetBoost(request), session: session) }
     case .applyProfile:
-      response = await handleApplyProfile(request)
+      return .deferred { await result(handleApplyProfile(request), session: session) }
     case .refresh:
-      response = await handleRefresh(request)
+      return .deferred { await result(handleRefresh(request), session: session) }
     }
+    return .immediate(result(response, session: updatedSession))
+  }
+
+  private func result(_ response: ControlResponse, session: Session) -> HandlingResult {
+    var response = response
     if response.error == .audioNotRunning, let detail = store.audioUnavailableDetail {
       response.message = detail
     }
@@ -90,6 +103,7 @@ struct ControlCommandHandler {
     response.appVersion = AppVersion.short
     response.build = AppVersion.build
     response.commands = ControlCommand.allCases.map(\.rawValue)
+    response.confirmVolumeAndMute = true
     return response
   }
 
@@ -135,68 +149,60 @@ struct ControlCommandHandler {
     return .success(app)
   }
 
-  /// Answers only once the change has landed, with the confirmed value.
-  private func handleMutation(_ request: ControlRequest) async -> ControlResponse {
+  private func beginMutation(_ request: ControlRequest) -> (ControlResponse, Task<AppIntentApplyResult, Never>?) {
     let app: AudioApp
     switch mutationTarget(request) {
     case let .success(target): app = target
-    case let .failure(error): return .failure(id: request.id, error)
+    case let .failure(error): return (.failure(id: request.id, error), nil)
     }
-    let appID = app.logicalID
+    var response = ControlResponse.success(id: request.id)
+    response.app = app.logicalID
     let transaction: Task<AppIntentApplyResult, Never>?
 
     switch request.cmd {
-    case .setVolume:
-      // Protocol 1 has always clamped a finite volume into 0...1, so an
-      // existing client that overshoots by a rounding error keeps working.
-      // A missing or non-finite volume is refused.
-      guard let clamped = LevelRange.volume.clamped(request.volume) else {
-        return .failure(id: request.id, .missingParameter)
+    case .setVolume, .adjustVolume:
+      let target: Float?
+      if request.cmd == .adjustVolume, let delta = request.delta, delta.isFinite {
+        target = LevelRange.volume.clamped(Double(app.desiredVolume) + Double(delta))
+      } else {
+        target = request.cmd == .setVolume ? LevelRange.volume.clamped(request.volume) : nil
       }
-      store.setDesiredVolume(clamped, for: app)
-      transaction = store.commitDesiredVolume(for: app)
-
-    case .adjustVolume:
-      guard let delta = request.delta, delta.isFinite,
-        // Waves owns the clamp so a fast dial sweep cannot overshoot, and the
-        // resulting value comes back so the client never has to read first.
-        let clamped = LevelRange.volume.clamped(Double(app.desiredVolume) + Double(delta))
-      else {
-        return .failure(id: request.id, .missingParameter)
-      }
-      store.setDesiredVolume(clamped, for: app)
-      transaction = store.commitDesiredVolume(for: app)
-
-    case .setMute:
-      guard let muted = request.muted else {
-        return .failure(id: request.id, .missingParameter)
-      }
-      transaction = store.setMuted(muted, for: app)
-
-    case .toggleMute:
-      transaction = store.setMuted(!app.isMuted, for: app)
-
+      guard let target else { return (.failure(id: request.id, .missingParameter), nil) }
+      transaction = store.commitDesiredVolume(target, for: app)
+      response.volume = target
+    case .setMute, .toggleMute:
+      let target = request.cmd == .toggleMute ? !app.isMuted : request.muted
+      guard let target else { return (.failure(id: request.id, .missingParameter), nil) }
+      transaction = store.setMuted(target, for: app)
+      response.muted = target
     default:
-      return .failure(id: request.id, .malformedRequest)
+      return (.failure(id: request.id, .malformedRequest), nil)
     }
 
+    guard let transaction else { return (.failure(id: request.id, .notApplied), nil) }
+    return (response, transaction)
+  }
+
+  private func confirmMutation(
+    _ accepted: ControlResponse,
+    transaction: Task<AppIntentApplyResult, Never>
+  ) async -> ControlResponse {
     let result = await store.externalControlResult(transaction)
     switch result.outcome {
     case .applied, .noChange:
-      var response = ControlResponse.success(id: request.id)
-      response.app = appID
-      if request.cmd == .setVolume || request.cmd == .adjustVolume {
+      var response = accepted
+      if accepted.volume != nil {
         response.volume = result.app?.desiredVolume
       } else {
         response.muted = result.app?.isMuted
       }
       return response
     case .excluded:
-      return .failure(id: request.id, .appExcluded)
+      return .failure(id: accepted.id, .appExcluded)
     case .unavailable, .unsupported:
-      return .failure(id: request.id, .routeUnavailable)
+      return .failure(id: accepted.id, .routeUnavailable)
     case .superseded, .failed:
-      return .failure(id: request.id, .notApplied)
+      return .failure(id: accepted.id, .notApplied)
     }
   }
 

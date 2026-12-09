@@ -66,6 +66,7 @@ struct ControlRequest: Codable, Equatable, Sendable {
   /// which would race itself on a fast twist and overshoot.
   var delta: Float?
   var muted: Bool?
+  var confirm: Bool?
   /// Boost multiplier for `set-boost`. Validated by the handler, never clamped.
   var boost: Float?
   /// Profile name for `apply-profile`, matched like `waves://apply-profile`.
@@ -75,7 +76,7 @@ struct ControlRequest: Codable, Equatable, Sendable {
   var protocolVersion: Int?
 
   enum CodingKeys: String, CodingKey {
-    case id, cmd, app, volume, delta, muted, boost, profile, client
+    case id, cmd, app, volume, delta, muted, confirm, boost, profile, client
     case protocolVersion = "protocol"
   }
 
@@ -86,6 +87,7 @@ struct ControlRequest: Codable, Equatable, Sendable {
     volume: Float? = nil,
     delta: Float? = nil,
     muted: Bool? = nil,
+    confirm: Bool? = nil,
     boost: Float? = nil,
     profile: String? = nil,
     client: String? = nil,
@@ -98,6 +100,7 @@ struct ControlRequest: Codable, Equatable, Sendable {
     self.volume = volume.flatMap { $0.isFinite ? $0 : nil }
     self.delta = delta.flatMap { $0.isFinite ? $0 : nil }
     self.muted = muted
+    self.confirm = confirm
     self.boost = boost
     self.profile = profile
     self.client = client.map { String($0.prefix(Self.maximumClientNameLength)) }
@@ -127,6 +130,7 @@ struct ControlRequest: Codable, Equatable, Sendable {
     let rawDelta = try container.decodeIfPresent(Float.self, forKey: .delta)
     delta = rawDelta.flatMap { $0.isFinite ? $0 : nil }
     muted = try container.decodeIfPresent(Bool.self, forKey: .muted)
+    confirm = try container.decodeIfPresent(Bool.self, forKey: .confirm)
     boost = try container.decodeIfPresent(Float.self, forKey: .boost)
     profile = try container.decodeIfPresent(String.self, forKey: .profile)
     let rawClient = try container.decodeIfPresent(String.self, forKey: .client)
@@ -246,13 +250,14 @@ struct ControlResponse: Codable, Equatable, Sendable {
   /// Every command this build accepts, in `hello`. Absent from builds before
   /// 1.8.0, which accept only the original nine.
   var commands: [String]?
+  var confirmVolumeAndMute: Bool?
   /// Base64 PNG. Separate from `list-apps` because icons are the heaviest field
   /// and a client needs them once per app, not on every list.
   var icon: String?
 
   enum CodingKeys: String, CodingKey {
     case id, ok, error, message, event, app, apps, changed, volume, muted, icon
-    case boost, profile, profiles, commands
+    case boost, profile, profiles, commands, confirmVolumeAndMute
     case protocolVersion = "protocol"
     case appVersion = "appVersion"
     case build

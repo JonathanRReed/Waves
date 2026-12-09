@@ -8,7 +8,7 @@ import WavesControlClient
 // Waves 1.8.0 gave the control socket the URL scheme's profile and refresh
 // commands and gave both surfaces boost. These tests pin down that the new
 // commands are additive on protocol 1, follow the mixer's own boost rules, and
-// only report ok for a change that actually landed.
+// report route results when the command requests confirmation.
 
 private let managedID = "com.example.parity"
 private let waveLinkID = "com.example.wavelink"
@@ -43,6 +43,7 @@ private let unsupportedID = "com.example.unsupported"
     ControlRequest(id: 1, cmd: .setBoost, app: managedID, boost: 2),
     ControlRequest(id: 2, cmd: .applyProfile, profile: "Focus"),
     ControlRequest(id: 3, cmd: .refresh),
+    ControlRequest(id: 4, cmd: .setMute, app: managedID, muted: true, confirm: true),
   ]
   for request in requests {
     #expect(ControlCodec.decode(try JSONEncoder().encode(request)) == request)
@@ -60,6 +61,7 @@ private let unsupportedID = "com.example.unsupported"
   let hello = await ControlCommandHandler(store: store).handle(
     ControlRequest(id: 1, cmd: .hello, protocolVersion: 1), session: .init())
   #expect(Set(hello.response.commands ?? []) == Set(ControlCommand.allCases.map(\.rawValue)))
+  #expect(hello.response.confirmVolumeAndMute == true)
 }
 
 // MARK: - set-boost
@@ -112,15 +114,15 @@ private let unsupportedID = "com.example.unsupported"
 // MARK: - volume and mute
 
 @MainActor
-@Test func volumeAndMuteAnswerOnlyOnceTheRouteHasTakenThem() async {
+@Test func confirmedVolumeAndMuteReportRouteFailures() async {
   let backend = PreviewAudioControlBackend(snapshot: paritySnapshot())
   let store = await makeParityStore(backend: backend)
   await backend.stop()
   for request in [
-    ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2),
-    ControlRequest(id: 2, cmd: .adjustVolume, app: managedID, delta: -0.1),
-    ControlRequest(id: 3, cmd: .setMute, app: managedID, muted: true),
-    ControlRequest(id: 4, cmd: .toggleMute, app: managedID),
+    ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2, confirm: true),
+    ControlRequest(id: 2, cmd: .adjustVolume, app: managedID, delta: -0.1, confirm: true),
+    ControlRequest(id: 3, cmd: .setMute, app: managedID, muted: true, confirm: true),
+    ControlRequest(id: 4, cmd: .toggleMute, app: managedID, confirm: true),
   ] {
     let response = await handle(store, request)
     #expect(response == .failure(id: request.id, .notApplied), "\(request.cmd) reported success for a change that failed")
@@ -129,11 +131,14 @@ private let unsupportedID = "com.example.unsupported"
 
 @MainActor
 @Test func volumeAndMuteReportTheValueThatLanded() async {
-  let store = await makeParityStore()
-  let volume = await handle(store, ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2))
+  let backend = PreviewAudioControlBackend(snapshot: paritySnapshot())
+  let store = await makeParityStore(backend: backend)
+  let volume = await handle(store, ControlRequest(id: 1, cmd: .setVolume, app: managedID, volume: 0.2, confirm: true))
   #expect(volume == ControlResponse(id: 1, ok: true, app: managedID, volume: 0.2))
-  let mute = await handle(store, ControlRequest(id: 2, cmd: .setMute, app: managedID, muted: true))
+  #expect(await backend.currentSnapshot().apps.first { $0.logicalID == managedID }?.desiredVolume == 0.2)
+  let mute = await handle(store, ControlRequest(id: 2, cmd: .setMute, app: managedID, muted: true, confirm: true))
   #expect(mute == ControlResponse(id: 2, ok: true, app: managedID, muted: true))
+  #expect(await backend.currentSnapshot().apps.first { $0.logicalID == managedID }?.isMuted == true)
 }
 
 // MARK: - apply-profile

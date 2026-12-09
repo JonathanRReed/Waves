@@ -6,6 +6,23 @@ All notable changes to Waves are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- App sliders use colors from their icons and show the audio level inside the track. The Playing list shows when an app went quiet.
+- Option-click an app's speaker to hear only that app. Option-click again to restore the mutes Waves applied for solo.
+- Click Back to the previous percentage to undo a volume drag. Double-click the slider knob to set it to 100%.
+- Forget one app's saved level for the current system output without clearing Volume Memory for other apps.
+- Settings > Diagnostics lists unreadable settings files and says whether Waves kept the originals.
+
+### Changed
+- The mixer window, menu bar and Settings use flat lists. Hover over or select an app in the mixer window to show its EQ and boost controls.
+- `wavesctl --confirm` waits for a volume or mute result. Volume and mute commands without the flag acknowledge the request as soon as Waves accepts it.
+
+### Fixed
+- Scripts using `wavesctl raw` can read the daemon's JSON error response with exit-on-error enabled.
+- A fast burst of volume requests on one socket can proceed while an earlier route change is still running.
+- Waves restores saved audio settings when a running app closes and reopens before the next refresh.
+- Rows with a disconnected output say that Waves no longer controls their volume or mute.
+
 ## [1.8.0] - 2026-11-16
 
 ### Added

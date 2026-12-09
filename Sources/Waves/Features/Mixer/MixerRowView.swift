@@ -40,7 +40,7 @@ enum MixerRowAccessibility {
     let policy = MixerRouteControlPolicy(app: app)
     let isAudioControlEnabled = !isExcluded && policy.allowsAudioControl
     let isDSPControlEnabled = !isExcluded && policy.allowsDSPControl
-    let order = focusOrder(compact: false, offersRecovery: policy.offersRecovery)
+    let order = focusOrder(offersRecovery: policy.offersRecovery)
     let priority = order.firstIndex(of: control).map { Double(order.count - $0) } ?? 0
 
     switch control {
@@ -108,10 +108,7 @@ enum MixerRowAccessibility {
     ]
   }
 
-  static func focusOrder(
-    compact _: Bool,
-    offersRecovery: Bool
-  ) -> [MixerRowAccessibilityControl] {
+  private static func focusOrder(offersRecovery: Bool) -> [MixerRowAccessibilityControl] {
     var order: [MixerRowAccessibilityControl] = []
     if offersRecovery { order.append(.recovery) }
     order.append(contentsOf: [.volume, .boost, .equalizer, .mute])
@@ -605,7 +602,7 @@ private struct RowDetailLine: View {
       }
       if app.routeHealthContext == .waveLinkBridge {
         RowTag("Wave Link")
-          .help(RouteHealthPresentation(app: app).help)
+          .help(app.notes ?? MixerRouteControlPolicy(app: app).controlHint)
       }
       if store.equalizerSettings(for: app).isEnabled {
         RowTag("EQ").fixedSize()
@@ -746,12 +743,10 @@ private struct BlockedRowContent: View {
         OutputDeviceMenuItems(app: app)
       }
       .accessibilityLabel("Choose output for \(app.displayName)")
-    case .recoveryStopped:
-      RouteRecoveryButton(app: app, compact: false)
     case .noAudio:
       Button("Exclude") { store.setExcluded(true, for: app) }
         .accessibilityLabel("Exclude \(app.displayName) from Waves")
-    case .heldSilent, .routedByWaveLink, .waveLinkMix, .reconnecting:
+    case .heldSilent, .routedByWaveLink, .waveLinkMix, .reconnecting, .recoveryStopped:
       EmptyView()
     }
   }
@@ -810,63 +805,6 @@ private struct OutputDeviceMenuItems: View {
   }
 }
 
-/// The volume slider shared by the main-window and menu-bar rows. The thumb
-/// follows `VolumeTaper`; everything it reports and stores stays linear.
-struct TaperedVolumeSlider: View {
-  @Environment(AppStore.self) private var store
-  @Environment(\.wavesTheme) private var theme
-  let app: AudioApp
-  let semantics: MixerControlAccessibilitySemantics
-
-  var body: some View {
-    Slider(
-      value: Self.thumbPosition(for: app, in: store),
-      in: 0...1,
-      onEditingChanged: { isEditing in
-        if !isEditing {
-          store.commitDesiredVolume(for: app)
-        }
-      }
-    )
-    .controlSize(.small)
-    .tint(theme.accent)
-    .help(semantics.help)
-    .accessibilityLabel(semantics.label)
-    .accessibilityValue(semantics.value ?? "")
-    .accessibilityHint(semantics.hint)
-    .accessibilitySortPriority(semantics.sortPriority)
-    .accessibilityAdjustableAction { direction in
-      switch direction {
-      case .increment: adjust(increasing: true)
-      case .decrement: adjust(increasing: false)
-      @unknown default: break
-      }
-    }
-    .disabled(!semantics.isEnabled)
-  }
-
-  /// The slider's value is the thumb position; writes store the tapered volume.
-  static func thumbPosition(for app: AudioApp, in store: AppStore) -> Binding<Double> {
-    Binding(
-      get: { VolumeTaper.position(forVolume: app.desiredVolume) },
-      set: { position in
-        guard let volume = VolumeTaper.volume(forPosition: position) else { return }
-        store.setDesiredVolume(volume, for: app)
-      }
-    )
-  }
-
-  private func adjust(increasing: Bool) {
-    guard MixerRouteControlPolicy(app: app).allowsAudioControl else { return }
-    store.setDesiredVolume(VolumeTaper.steppedVolume(from: app.desiredVolume, increasing: increasing), for: app)
-    store.commitDesiredVolume(for: app)
-  }
-}
-
-/// The Equalizer / Pin / Output Device / Exclude actions shared by both row densities, so
-/// the menu-bar's compact row never silently falls behind the main window's
-/// full row in capability — a menu-bar-first user can route an app to a
-/// different output device or exclude it without opening the main window.
 struct MixerRowContextMenuItems: View {
   @Environment(AppStore.self) private var store
   @Environment(\.openWindow) private var openWindow
@@ -954,22 +892,9 @@ struct MixerRowContextMenuItems: View {
   }
 }
 
-private struct RecoveryButtonStyle: ViewModifier {
-  let compact: Bool
-
-  func body(content: Content) -> some View {
-    if compact {
-      content.buttonStyle(.borderless)
-    } else {
-      content.buttonStyle(.bordered)
-    }
-  }
-}
-
 struct RouteRecoveryButton: View {
   @Environment(AppStore.self) private var store
   let app: AudioApp
-  let compact: Bool
 
   var body: some View {
     let semantics = MixerRowAccessibility.semantics(
@@ -981,14 +906,9 @@ struct RouteRecoveryButton: View {
     Button {
       triggerRecovery()
     } label: {
-      if compact {
-        Image(systemName: "arrow.clockwise")
-          .frame(width: 18, height: 18)
-      } else {
-        Text(MixerRowAccessibility.recoveryVisibleLabel)
-      }
+      Text(MixerRowAccessibility.recoveryVisibleLabel)
     }
-    .modifier(RecoveryButtonStyle(compact: compact))
+    .buttonStyle(.bordered)
     .controlSize(.small)
     .disabled(!semantics.isEnabled)
     .help(semantics.help)
@@ -1024,37 +944,6 @@ struct RouteRecoveryButton: View {
     store.recoverRoutes()
     return .handled
   }
-}
-
-private extension RouteHealthPresentation.Tone {
-  func indicatorColor(accent: Color) -> Color {
-    switch self {
-    case .active: accent
-    case .success: WavesDesign.success
-    case .neutral: .secondary
-    case .warning: WavesDesign.warning
-    case .error: WavesDesign.error
-    }
-  }
-}
-
-struct RoutingStateDot: View {
-  @Environment(\.wavesTheme) private var theme
-  let app: AudioApp
-
-  var body: some View {
-    Image(systemName: presentation.symbolName)
-      .font(.caption2.weight(.semibold))
-      .foregroundStyle(color)
-      .frame(width: 12, height: 12)
-      .help(Text(presentation.help))
-      .accessibilityLabel(Text(presentation.accessibilityLabel))
-      .accessibilityValue(Text(presentation.accessibilityValue))
-      .accessibilityHint(Text(presentation.help))
-  }
-
-  private var presentation: RouteHealthPresentation { RouteHealthPresentation(app: app) }
-  private var color: Color { presentation.tone.indicatorColor(accent: theme.accent) }
 }
 
 struct AppIconView: View {

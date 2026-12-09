@@ -43,11 +43,7 @@ extension WorkspaceAudioControlBackend {
       snapshot.apps[index].routingState = .monitorOnly
       snapshot.apps[index].isActive = false
       snapshot.apps[index].appliedVolume = nil
-      // Only the EXCLUSION path clears mute, so a later whole-session pull
-      // (buildSnapshot carries previous.isMuted forward) does not resurrect a
-      // mute the user cleared by excluding the app, keeping the backend snapshot
-      // in agreement with the store (which clears mute + sets muteSource = .user
-      // on exclusion). Plain termination must NOT clear it.
+      // Exclusion clears mute while the process may still be listed.
       if clearMuteState {
         snapshot.apps[index].isMuted = false
         snapshot.apps[index].muteSource = .user

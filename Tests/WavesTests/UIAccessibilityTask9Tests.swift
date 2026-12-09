@@ -61,30 +61,6 @@ import WavesAudioCore
       == .unavailableDuringShutdown)
 }
 
-@Test func routeHealthPresentationDistinguishesEveryManagedAudioCondition() {
-  let ordinary = task9App(state: .monitorOnly)
-  let publicClaim = task9App(state: .monitorOnly, context: .verifiedRouterOwnership)
-  let fallback = task9App(state: .monitorOnly, context: .unattributableRouterFallback)
-  let recovering = task9App(state: .managed, context: .geometryRecoveryInProgress)
-  let exhausted = task9App(state: .error, context: .geometryRecoveryExhausted)
-
-  #expect(RouteHealthPresentation(app: ordinary).title == "Monitoring only")
-  #expect(RouteHealthPresentation(app: publicClaim).title == "Wave Link route")
-  #expect(RouteHealthPresentation(app: fallback).title == "Conservative handoff")
-  #expect(RouteHealthPresentation(app: recovering).title == "Recovering route")
-  #expect(RouteHealthPresentation(app: exhausted).title == "Recovery failed")
-  #expect(RouteHealthPresentation(app: publicClaim).title != "Ready")
-  #expect(RouteHealthPresentation(app: fallback).title != "Ready")
-
-  for app in [ordinary, publicClaim, fallback, recovering, exhausted] {
-    let presentation = RouteHealthPresentation(app: app)
-    #expect(!presentation.symbolName.isEmpty)
-    #expect(!presentation.accessibilityLabel.isEmpty)
-    #expect(!presentation.accessibilityValue.isEmpty)
-    #expect(!presentation.help.isEmpty)
-  }
-}
-
 @Test func routeContextCapabilityPolicyPreventsMisleadingControl() {
   let ordinary = MixerRouteControlPolicy(app: task9App(state: .monitorOnly))
   #expect(ordinary.allowsAudioControl)
@@ -288,38 +264,6 @@ func defaultIconEncodingExecutorSuspendsMainActorBeforeBlockingWork() async {
   #expect(result == known)
   #expect(captureCount.value == 0)
   #expect(encodingCount.value == 0)
-}
-
-@MainActor
-@Test func levelMeterModelUsesDeterministicAttackReleaseHoldAndStallClamp() {
-  let model = LevelMeterModel()
-  let start = Date(timeIntervalSinceReferenceDate: 1_000)
-  model.update(barTarget: 1, peakTarget: 1, at: start)
-  let initialBar = model.bar
-  #expect(initialBar > 0 && initialBar < 1)
-  #expect(model.peak == 1)
-
-  model.update(barTarget: 0, peakTarget: 0, at: start.addingTimeInterval(0.1))
-  #expect(model.bar > 0)
-  #expect(model.peak == 1)
-  let releasedBar = model.bar
-
-  model.update(barTarget: 0, peakTarget: 0, at: start.addingTimeInterval(10))
-  #expect(model.bar < releasedBar)
-  #expect(model.bar > 0, "the 100 ms stall clamp must prevent a snap to zero")
-  #expect(model.peak == 1, "the fixed hold must consume clamped time, not the full stall")
-
-  let beforeNegativeDelta = model.bar
-  model.update(barTarget: 1, peakTarget: 1, at: start.addingTimeInterval(9))
-  #expect(
-    model.bar == beforeNegativeDelta,
-    "negative time deltas are clamped to zero and cannot reverse state"
-  )
-
-  model.reset()
-  #expect(model.bar == 0)
-  #expect(model.peak == 0)
-  #expect(model.isSettled)
 }
 
 private func task9App(

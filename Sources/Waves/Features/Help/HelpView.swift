@@ -9,7 +9,10 @@ struct HelpView: View {
       VStack(alignment: .leading, spacing: 16) {
         header
         section("Basics") {
-          bullet("Drag an app’s slider to set its volume. Use the speaker button to mute it")
+          bullet("Drag an app's slider to set its volume. Double-click the knob to set it to 100%.")
+          bullet("After a drag, click Back to the previous percentage to undo that change.")
+          bullet("Click the speaker to mute an app. Option-click to hear only that app. Option-click again to end solo.")
+          bullet("Open Playing in the sidebar to find apps that are making sound or just stopped.")
           bullet(
             "Right-click an app, or use its More button, to pin it, pick its output, give it a shortcut or exclude it from Waves"
           )
@@ -63,7 +66,7 @@ struct HelpView: View {
   private var sound: some View {
     section("Sound") {
       bullet(
-        "Equalizers are in Sound, in the sidebar. Edit the All Managed Audio curve or one app’s curve. An app’s EQ button opens its own"
+        "Open Sound in the sidebar to edit the All Managed Audio curve or an app's curve. Hover over or select a mixer row to open Equalizer or Boost. In the menu bar, use the row's More menu."
       )
       bullet(
         "Adaptive Mix changes levels for you while several apps play. It never pauses or mutes, and your own levels stay as you set them"
@@ -112,6 +115,7 @@ struct HelpView: View {
       shortcutRow("Select an app", "↑ ↓")
       shortcutRow("Mute", "Space or M")
       shortcutRow("Volume", "= and -")
+      shortcutRow("Hear only this app", "S")
       shortcutRow("Boost, pin", "B, P")
       shortcutRow("Equalizer, output", "E, O")
       shortcutRow("Recover routes after recovery has stopped", "R")
@@ -180,7 +184,7 @@ struct HelpView: View {
       )
       problem(
         "An app’s audio stopped being controlled",
-        "Choose Recover Routes on its row or in Settings > Diagnostics."
+        "Choose Recover All Routes in the mixer banner or Recover Routes in Settings > Diagnostics."
       )
       problem(
         "An app that never plays sound shows an error",

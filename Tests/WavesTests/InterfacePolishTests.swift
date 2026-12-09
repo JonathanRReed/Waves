@@ -6,26 +6,6 @@ import WavesAudioCore
 
 @testable import Waves
 
-// MARK: - Volume taper wiring
-
-@MainActor
-@Test func taperedVolumeSliderPlacesTheThumbAtTheSquareRootOfTheStoredVolume() async throws {
-  let app = polishApp(volume: 0.25)
-  let fixture = try await makePolishFixture(apps: [app])
-  defer { fixture.cleanup() }
-
-  let thumb = TaperedVolumeSlider.thumbPosition(for: app, in: fixture.store)
-  #expect(thumb.wrappedValue == 0.5)
-
-  // Dragging the thumb to three quarters stores 0.5625, not 0.75.
-  thumb.wrappedValue = 0.75
-  #expect(fixture.store.session.apps.first?.desiredVolume == 0.5625)
-  thumb.wrappedValue = 1
-  #expect(fixture.store.session.apps.first?.desiredVolume == 1)
-  thumb.wrappedValue = .nan
-  #expect(fixture.store.session.apps.first?.desiredVolume == 1)
-}
-
 // MARK: - Adaptive Mix tag
 
 @Test func adaptiveGainReadoutAppearsAtHalfADecibelAndRoundsToWholeDecibels() {

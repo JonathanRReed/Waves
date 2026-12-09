@@ -26,15 +26,14 @@ import WavesAudioCore
       scale: 2,
       appearance: appearance
     )
-    #expect(image.size.width == 920)
-    #expect(image.size.height == 760)
+    let png = try pngData(from: image)
 
     if let outputPath = ProcessInfo.processInfo.environment["WAVES_QA_OUTPUT"] {
       let output = URL(fileURLWithPath: outputPath, isDirectory: true)
       try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
       let file = output.appendingPathComponent(
         "sound-\(palette.rawValue)-\(appearance.rawValue).png")
-      try pngData(from: image).write(to: file, options: .atomic)
+      try png.write(to: file, options: .atomic)
     }
   }
 }
@@ -61,17 +60,6 @@ import WavesAudioCore
     ProfileValidationScope.name.accessibilityErrorLabel(for: profileError)
       == "Profile name error: A profile named “Focus” already exists."
   )
-
-  let exhausted = renderedRouteApp(
-    id: "recovery.runtime",
-    name: "Recovery",
-    state: .error,
-    context: .geometryRecoveryExhausted
-  )
-  let route = RouteHealthPresentation(app: exhausted)
-  #expect(route.accessibilityLabel == "Route status: Recovery failed")
-  #expect(route.accessibilityValue == "Geometry retry limit reached")
-  #expect(route.help.contains("retry limit"))
 }
 
 @MainActor
