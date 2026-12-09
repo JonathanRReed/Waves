@@ -178,3 +178,51 @@ extension View {
     environment(\.renderCadence, monitor.cadence)
   }
 }
+
+/// The app-wide render cadence stays on while any Waves window is visible, such
+/// as the menu bar panel over a closed mixer. This also stops this window's
+/// own animation clocks while this window is closed, minimized or covered.
+private struct OwnWindowCadence: ViewModifier {
+  @Environment(\.renderCadence) private var cadence
+  // Visible until AppKit says otherwise.
+  @State private var isWindowVisible = true
+
+  func body(content: Content) -> some View {
+    content
+      .environment(\.renderCadence, isWindowVisible ? cadence : .paused)
+      .background(WindowVisibilityReader { isWindowVisible = $0 })
+  }
+}
+
+private struct WindowVisibilityReader: NSViewRepresentable {
+  let onChange: (Bool) -> Void
+
+  func makeNSView(context _: Context) -> Reader { Reader() }
+
+  func updateNSView(_ reader: Reader, context _: Context) { reader.onChange = onChange }
+
+  final class Reader: NSView {
+    var onChange: (Bool) -> Void = { _ in }
+
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      let center = NotificationCenter.default
+      center.removeObserver(self)
+      guard let window else { return }
+      center.addObserver(
+        self, selector: #selector(occlusionChanged),
+        name: NSWindow.didChangeOcclusionStateNotification, object: window)
+    }
+
+    @objc private func occlusionChanged() {
+      guard let window else { return }
+      onChange(window.occlusionState.contains(.visible))
+    }
+  }
+}
+
+extension View {
+  func pausesAnimationWhileWindowHidden() -> some View {
+    modifier(OwnWindowCadence())
+  }
+}

@@ -36,6 +36,13 @@ enum MenuBarRowStatus: Equatable {
     if seconds < 600 { return "Played \(seconds / 60)m ago" }
     return nil
   }
+
+  /// The moments that text changes, ending when it goes, so the clock stops.
+  static func playedTicks(since: Date) -> [Date] {
+    // Just past each boundary, so a rounding error cannot read the second before.
+    (Array(0..<60) + Array(stride(from: 60, through: 600, by: 60)))
+      .map { since.addingTimeInterval(Double($0) + 0.05) }
+  }
 }
 
 struct MenuBarAppRow: View {
@@ -48,24 +55,31 @@ struct MenuBarAppRow: View {
   @FocusState private var isMoreFocused: Bool
 
   var body: some View {
+    let block = store.rowBlock(for: app)
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: MenuBarLayout.columnSpacing) {
         AppIconView(app: app, size: MenuBarLayout.iconSize)
 
         VStack(alignment: .leading, spacing: 4) {
-          nameLine
-          if let blockedReason {
-            sentence(blockedReason)
-            if MixerRouteControlPolicy(app: app).offersRecovery {
-              RouteRecoveryButton(app: app)
-                .font(.system(size: 11))
+          nameLine(block: block)
+          if let block {
+            sentence(block.sentence(for: app))
+              .help(MixerRouteControlPolicy(app: app).controlHint)
+            Group {
+              if MixerRouteControlPolicy(app: app).offersRecovery {
+                RouteRecoveryButton(app: app)
+              }
+              RowBlockRemedy(app: app, block: block)
+                .controlSize(.small)
+                .fixedSize()
             }
+            .font(.system(size: 11))
           } else {
             AppVolumeSlider(app: app, semantics: semantics(for: .volume))
           }
         }
 
-        if blockedReason == nil {
+        if block == nil {
           muteButton
         } else {
           Color.clear.frame(width: MenuBarLayout.muteWidth, height: 1)
@@ -73,8 +87,8 @@ struct MenuBarAppRow: View {
       }
 
       // Under the row, so the icon and mute stay level with the slider.
-      if blockedReason == nil, app.routingState == .error, let notes = app.notes {
-        sentence(notes)
+      if block == nil, app.routingState == .error, let notes = app.notes {
+        routeError(reason: notes)
           .padding(.leading, MenuBarLayout.iconSize + MenuBarLayout.columnSpacing)
       }
     }
@@ -94,7 +108,22 @@ struct MenuBarAppRow: View {
     }
   }
 
-  private var nameLine: some View {
+  private func routeError(reason: String) -> some View {
+    let summary = RouteErrorSummary(app: app)
+    return HStack(alignment: .firstTextBaseline, spacing: 8) {
+      sentence(summary.sentence)
+        .help(reason)
+      if summary.offersRetry {
+        Spacer(minLength: 0)
+        Button("Try Again") { store.retryRoute(for: app) }
+          .controlSize(.small)
+          .fixedSize()
+          .accessibilityLabel("Try \(app.displayName) again")
+      }
+    }
+  }
+
+  private func nameLine(block: MixerRowBlock?) -> some View {
     let isPlaying = store.isLive(app)
     return HStack(spacing: 5) {
       Text(app.displayName)
@@ -102,6 +131,10 @@ struct MenuBarAppRow: View {
         .foregroundStyle(isPlaying || contrast == .increased ? .primary : .secondary)
         .help(app.displayName)
         .layoutPriority(1)
+
+      if app.isPinned {
+        PinnedMark()
+      }
 
       if isPlaying {
         Circle()
@@ -127,7 +160,7 @@ struct MenuBarAppRow: View {
 
       HStack(spacing: 0) {
         moreMenu
-        if blockedReason == nil {
+        if block == nil {
           Text("\(percent(app.desiredVolume))%")
             .monospacedDigit()
             .foregroundStyle(isPlaying || contrast == .increased ? .primary : .secondary)
@@ -154,6 +187,11 @@ struct MenuBarAppRow: View {
         }
         if showsSound, store.equalizerSettings(for: app).isEnabled {
           tag(Text("EQ"), help: "Equalizer is on")
+        }
+        if showsSound, app.routeHealthContext == .waveLinkBridge {
+          tag(
+            Text("Wave Link"),
+            help: "Volume and mute go through Wave Link. Boost, EQ and output stay there.")
         }
         if app.targetDeviceUID != nil {
           let device = store.targetDevice(for: app)
@@ -193,11 +231,15 @@ struct MenuBarAppRow: View {
         }
         .fixedSize()
       case .muted(let reason):
-        ViewThatFits(in: .horizontal) {
-          Text(reason)
-          Text("Muted").fixedSize().help(reason).accessibilityLabel(reason)
+        if store.isSoloMuted(app) {
+          SoloMutedButton(color: mutedTextColor)
+        } else {
+          ViewThatFits(in: .horizontal) {
+            Text(reason)
+            Text("Muted").fixedSize().help(reason).accessibilityLabel(reason)
+          }
+          .foregroundStyle(mutedTextColor)
         }
-        .foregroundStyle(mutedTextColor)
       case .solo:
         statusButton("End solo", help: "Unmute the apps solo muted") { store.endSolo() }
           .fixedSize()
@@ -314,14 +356,6 @@ struct MenuBarAppRow: View {
     return store.isLive(app) || contrast == .increased ? Color.primary.opacity(0.75) : Color.secondary
   }
 
-  /// The sentence that replaces the slider when Waves cannot control the app.
-  private var blockedReason: String? {
-    let policy = MixerRouteControlPolicy(app: app)
-    if !policy.allowsAudioControl { return policy.controlHint }
-    if app.routingState == .error, app.hasNoAudioCapability { return app.notes }
-    return nil
-  }
-
   private var accessibilityActions: [MixerRowAccessibilityAction] {
     var actions = MixerRowAccessibility.actions(
       app: app,
@@ -329,7 +363,7 @@ struct MenuBarAppRow: View {
       onPin: { store.togglePinned(app) },
       onExclusionChange: { store.setExcluded($0, for: app) }
     )
-    if blockedReason == nil {
+    if store.rowBlock(for: app) == nil {
       actions.append(
         MixerRowAccessibilityAction(
           name: store.soloAppID == app.logicalID ? "End solo" : "Hear only \(app.displayName)",
@@ -360,7 +394,7 @@ private struct PlayedAgoText: View {
   let since: Date
 
   var body: some View {
-    TimelineView(.periodic(from: since, by: 1)) { context in
+    TimelineView(.explicit(MenuBarRowStatus.playedTicks(since: since))) { context in
       if let text = MenuBarRowStatus.playedText(secondsAgo: context.date.timeIntervalSince(since)) {
         ViewThatFits(in: .horizontal) {
           Text(text)

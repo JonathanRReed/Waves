@@ -654,6 +654,7 @@ private struct SourceListView: View {
   @Environment(\.wavesTheme) private var theme
   @Environment(\.colorSchemeContrast) private var contrast
   @State private var selectedAppID: AudioApp.ID?
+  @FocusState private var isListFocused: Bool
   let scope: MixerScope
   let apps: [AudioApp]
   let searchText: String
@@ -759,6 +760,7 @@ private struct SourceListView: View {
             MixerRowView(
               app: app,
               isSelected: selectedAppID == app.id,
+              hasKeyboardFocus: isListFocused && selectedAppID == app.id,
               // No hairline against a highlighted neighbour.
               showsSeparator: index + 1 >= apps.count || apps[index + 1].id != selectedAppID
             )
@@ -799,6 +801,7 @@ private struct SourceListView: View {
           .moveDisabled(!isReorderable)
         }
         .listStyle(.plain)
+        .focused($isListFocused)
         .scrollContentBackground(.hidden)
         .wavesSoftScrollEdge()
         // So a selected first row does not butt against the band above it.
@@ -950,9 +953,7 @@ struct MixerKeyboardCommandsModifier: ViewModifier {
   private func handleKey(_ command: MixerKeyboardCommand) -> KeyPress.Result {
     guard let app = selectedApp else { return .ignored }
     let policy = MixerRouteControlPolicy(app: app)
-    if command != .togglePin,
-      MixerRowBlock(app: app, isExcluded: store.isExcluded(app), outputIDs: Set(store.availableDevices.map(\.id))) != nil
-    {
+    if command != .togglePin, store.rowBlock(for: app) != nil {
       return .ignored
     }
     if command == .cycleBoost, !policy.allowsDSPControl { return .ignored }
@@ -1194,8 +1195,8 @@ private struct OutputDeviceMenu: View {
 
 }
 
-/// Nothing while routes are healthy. Otherwise what is wrong, the diagnostic
-/// checks behind it, and recovery.
+/// Nothing while all is well. Unhealthy routes get a warning with recovery; any
+/// other check that needs a look gets one quiet line.
 private struct RouteHealthNotice: View {
   @Environment(AppStore.self) private var store
   @Environment(\.wavesTheme) private var theme
@@ -1211,6 +1212,8 @@ private struct RouteHealthNotice: View {
     let exhausted = store.session.apps.contains {
       $0.routeHealthContext == .geometryRecoveryExhausted
     }
+    let issues =
+      store.diagnostics?.checks.filter { $0.status == .failed || $0.status == .warning } ?? []
     if !status.isRouteRecoveryHealthy || exhausted {
       HStack(spacing: 10) {
         Image(systemName: "exclamationmark.triangle.fill")
@@ -1228,10 +1231,7 @@ private struct RouteHealthNotice: View {
           }
         }
         Spacer(minLength: 10)
-        Button("Details") { isShowingDetails.toggle() }
-          .popover(isPresented: $isShowingDetails, arrowEdge: .bottom) {
-            DiagnosticsDetails()
-          }
+        detailsButton
         Button(MixerRowAccessibility.recoveryVisibleLabel) { store.recoverRoutes() }
           .disabled(store.isRecovering)
           .help(MixerRowAccessibility.recoveryHelp)
@@ -1242,7 +1242,31 @@ private struct RouteHealthNotice: View {
       .padding(.horizontal, 20)
       .padding(.vertical, 8)
       .background(theme.warning.opacity(0.08))
+    } else if let first = issues.first {
+      HStack(spacing: 10) {
+        Image(systemName: first.status.symbolName)
+          .foregroundStyle(first.status.color)
+          .accessibilityHidden(true)
+        Text(
+          issues.count == 1
+            ? "Check \(first.title) in Diagnostics" : "\(issues.count) diagnostics checks need a look"
+        )
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        Spacer(minLength: 10)
+        detailsButton
+      }
+      .controlSize(.small)
+      .padding(.horizontal, 20)
+      .padding(.vertical, 6)
     }
+  }
+
+  private var detailsButton: some View {
+    Button("Details") { isShowingDetails.toggle() }
+      .popover(isPresented: $isShowingDetails, arrowEdge: .bottom) {
+        DiagnosticsDetails()
+      }
   }
 }
 
@@ -1282,53 +1306,5 @@ private struct DiagnosticsDetails: View {
       .padding(14)
     }
     .frame(width: 340, height: 260)
-  }
-}
-
-/// The app-wide render cadence stays on while any Waves window is visible, such
-/// as the menu bar panel over a closed mixer. This also stops this window's
-/// own animation clocks while this window is closed, minimized or covered.
-private struct OwnWindowCadence: ViewModifier {
-  @Environment(\.renderCadence) private var cadence
-  // Visible until AppKit says otherwise.
-  @State private var isWindowVisible = true
-
-  func body(content: Content) -> some View {
-    content
-      .environment(\.renderCadence, isWindowVisible ? cadence : .paused)
-      .background(WindowVisibilityReader { isWindowVisible = $0 })
-  }
-}
-
-private struct WindowVisibilityReader: NSViewRepresentable {
-  let onChange: (Bool) -> Void
-
-  func makeNSView(context _: Context) -> Reader { Reader() }
-
-  func updateNSView(_ reader: Reader, context _: Context) { reader.onChange = onChange }
-
-  final class Reader: NSView {
-    var onChange: (Bool) -> Void = { _ in }
-
-    override func viewDidMoveToWindow() {
-      super.viewDidMoveToWindow()
-      let center = NotificationCenter.default
-      center.removeObserver(self)
-      guard let window else { return }
-      center.addObserver(
-        self, selector: #selector(occlusionChanged),
-        name: NSWindow.didChangeOcclusionStateNotification, object: window)
-    }
-
-    @objc private func occlusionChanged() {
-      guard let window else { return }
-      onChange(window.occlusionState.contains(.visible))
-    }
-  }
-}
-
-extension View {
-  fileprivate func pausesAnimationWhileWindowHidden() -> some View {
-    modifier(OwnWindowCadence())
   }
 }

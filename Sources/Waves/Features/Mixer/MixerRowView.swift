@@ -250,6 +250,7 @@ struct MixerRowView: View {
   @Environment(\.colorSchemeContrast) private var contrast
   let app: AudioApp
   var isSelected = false
+  var hasKeyboardFocus = false
   var showsSeparator = true
   @State private var isHovering = false
   @FocusState private var focusedTool: Tool?
@@ -263,8 +264,7 @@ struct MixerRowView: View {
   private static let textIndent = iconSize + spacing
 
   var body: some View {
-    let block = MixerRowBlock(
-      app: app, isExcluded: isExcluded, outputIDs: Set(store.availableDevices.map(\.id)))
+    let block = store.rowBlock(for: app)
 
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: Self.spacing) {
@@ -301,7 +301,10 @@ struct MixerRowView: View {
       RoundedRectangle(cornerRadius: 8, style: .continuous)
         .fill(Color.primary.opacity(isSelected ? 0.08 : isHovering ? 0.045 : 0))
         .strokeBorder(
-          Color.primary.opacity(isSelected && contrast == .increased ? 0.6 : 0), lineWidth: 1)
+          hasKeyboardFocus
+            ? theme.accent
+            : Color.primary.opacity(isSelected && contrast == .increased ? 0.6 : 0),
+          lineWidth: 1)
     )
     .overlay(alignment: .bottom) {
       if showsSeparator, !isSelected, !isHovering {
@@ -347,7 +350,9 @@ struct MixerRowView: View {
           .foregroundStyle(isProminent ? Color.primary : Color.primary.opacity(0.8))
           .lineLimit(1)
           .help(app.displayName)
-          .accessibilityLabel(app.isPinned ? "\(app.displayName), pinned" : app.displayName)
+        if app.isPinned {
+          PinnedMark()
+        }
         if block == nil {
           RowActivityDot(app: app)
         }
@@ -384,7 +389,8 @@ struct MixerRowView: View {
       equalizerButton
       boostMenu
     }
-    .opacity(isHovering || isSelected || focusedTool != nil ? 1 : 0)
+    // Not zero: SwiftUI drops a fully transparent control from the accessibility tree.
+    .opacity(isHovering || isSelected || focusedTool != nil ? 1 : 0.011)
   }
 
   private var muteButton: some View {
@@ -657,8 +663,11 @@ private struct RowDetailLine: View {
           .accessibilityHidden(true)
         Text("Connecting").foregroundStyle(.secondary)
       }
+    } else if store.isSoloMuted(app), app.muteSource != .autoConferencing {
+      SoloMutedButton(color: warningText)
+        .fixedSize()
     } else if app.isMuted {
-      Text(mutedReason)
+      Text(app.muteSource == .autoConferencing ? "Muted for call" : "Muted")
         .foregroundStyle(warningText)
         .fixedSize()
     } else if store.soloAppID == app.logicalID {
@@ -690,12 +699,6 @@ private struct RowDetailLine: View {
   /// Orange that stays readable as small text on a light window.
   private var warningText: Color {
     theme.colorScheme == .dark ? .orange : Color(red: 0.66, green: 0.31, blue: 0)
-  }
-
-  private var mutedReason: String {
-    if app.muteSource == .autoConferencing { return "Muted for call" }
-    if store.isSoloMuted(app) { return "Muted by solo" }
-    return "Muted"
   }
 
   private func linkButton(
@@ -760,14 +763,20 @@ private struct BlockedRowContent: View {
         .fixedSize(horizontal: false, vertical: true)
         .help(MixerRouteControlPolicy(app: app).controlHint)
       Spacer(minLength: 0)
-      remedy
+      RowBlockRemedy(app: app, block: block)
         .controlSize(.small)
         .fixedSize()
     }
   }
+}
 
-  @ViewBuilder
-  private var remedy: some View {
+/// The one thing that fixes a blocked row, when the app offers one.
+struct RowBlockRemedy: View {
+  @Environment(AppStore.self) private var store
+  let app: AudioApp
+  let block: MixerRowBlock
+
+  var body: some View {
     switch block {
     case .excluded:
       Button("Manage with Waves") { store.setExcluded(false, for: app) }
@@ -809,10 +818,11 @@ private struct OutputDeviceMenuItems: View {
   let app: AudioApp
 
   var body: some View {
+    let chosen = store.chosenOutputUID(for: app)
     Button {
       store.setOutputDevice(nil, for: app)
     } label: {
-      if app.targetDeviceUID == nil {
+      if chosen == nil {
         Label("System Default", systemImage: "checkmark")
       } else {
         Text("System Default")
@@ -827,7 +837,7 @@ private struct OutputDeviceMenuItems: View {
         Button {
           store.setOutputDevice(device, for: app)
         } label: {
-          if app.targetDeviceUID == device.id {
+          if chosen == device.id {
             Label(device.name, systemImage: "checkmark")
           } else {
             Text(device.name)
@@ -976,6 +986,48 @@ struct RouteRecoveryButton: View {
     else { return .ignored }
     store.recoverRoutes()
     return .handled
+  }
+}
+
+/// Pinned apps say so in every list, not only in the Pinned one.
+struct PinnedMark: View {
+  var body: some View {
+    Image(systemName: "pin.fill")
+      .font(.system(size: 8))
+      .foregroundStyle(.secondary)
+      .help("Pinned")
+      .accessibilityLabel("Pinned")
+  }
+}
+
+/// "Muted by solo", which is also the way out: the soloed row can be hidden by
+/// a search, another scope or the menu bar's row limit.
+struct SoloMutedButton: View {
+  @Environment(AppStore.self) private var store
+  let color: Color
+
+  var body: some View {
+    Button {
+      store.endSolo()
+    } label: {
+      ViewThatFits(in: .horizontal) {
+        label("Muted by solo")
+        label("Muted").fixedSize()
+      }
+      .foregroundStyle(color)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help("End solo")
+    .accessibilityLabel("Muted by solo. End solo")
+  }
+
+  private func label(_ text: String) -> some View {
+    HStack(spacing: 3) {
+      Text(text)
+      Image(systemName: "xmark.circle.fill")
+        .imageScale(.small)
+    }
   }
 }
 

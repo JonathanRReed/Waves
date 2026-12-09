@@ -271,8 +271,10 @@ func runAccessibility(_ pid: pid_t, _ arguments: [String]) {
       walk(window) { element, _ in
         guard role(element) == "AXRow" else { return false }
         // Static text only: a section heading can carry the same word as a row.
+        // A row with a count badge reads as name "Pinned", value "6".
         let hit = walk(element) { child, _ in
-          role(child) == "AXStaticText" && text(child, kAXValueAttribute) == argument(1)
+          role(child) == "AXStaticText"
+            && (name(child) == argument(1) || text(child, kAXValueAttribute) == argument(1))
         }
         if hit { target = element }
         return hit

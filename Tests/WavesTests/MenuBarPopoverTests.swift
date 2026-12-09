@@ -42,12 +42,107 @@ import WavesAudioCore
   #expect(MenuBarRowStatus.playedText(secondsAgo: 3600) == nil)
 }
 
+@Test func thePlayedAgoClockStopsAndNeverShowsAStaleTime() {
+  let since = Date(timeIntervalSinceReferenceDate: 800_000_000.3)
+  let ticks = MenuBarRowStatus.playedTicks(since: since)
+  func shown(at seconds: Double) -> String? {
+    let tick = ticks.last { $0.timeIntervalSince(since) <= seconds + 0.1 }
+    return tick.flatMap { MenuBarRowStatus.playedText(secondsAgo: $0.timeIntervalSince(since)) }
+  }
+
+  for second in 0..<700 {
+    #expect(shown(at: Double(second)) == MenuBarRowStatus.playedText(secondsAgo: Double(second)))
+  }
+  #expect(ticks.count < 100)
+}
+
+@MainActor
+@Test func aRowWhoseOutputIsGoneOffersThePickerAndKeepsTheSavedLevel() async throws {
+  var app = transactionTestApp(desiredVolume: 1, volumeBoost: 1, targetDeviceUID: nil)
+  app.routingState = .monitorOnly
+  let fixture = makeTransactionFixture(
+    apps: [app], device: transactionTestDevice(),
+    intent: PersistedAppAudioIntent(
+      appID: app.logicalID, desiredVolume: 0.3, targetDeviceUID: "device.gone"),
+    outcomes: [.failed])
+  let store = fixture.store
+  store.refreshOutputDevices()
+  await store.reapplyRestoredAudioState()
+  await settlePopover(store)
+  HostedView.setAssistiveClient(true)
+  defer { HostedView.setAssistiveClient(false) }
+  let popover = hostedPopover(store)
+  defer { popover.close() }
+  popover.settle()
+
+  #expect(popover.controlNames().contains("Choose output for Test App"))
+  #expect(!popover.controlNames().contains("Volume for Test App"))
+  #expect(!popover.controlNames().contains("Try Test App again"))
+
+  let row = try #require(store.session.apps.first)
+  store.setOutputDevice(nil, for: row)
+  await settlePopover(store)
+
+  let chosen = try #require(await fixture.backend.recordedIntents().last)
+  #expect(chosen.desiredVolume == 0.3)
+  #expect(chosen.targetDeviceUID == nil)
+  #expect(store.rowBlock(for: try #require(store.session.apps.first)) == nil)
+}
+
+@MainActor
+@Test(arguments: [Float(0.3), nil])
+func aFailedRouteCanBeTriedAgain(savedVolume: Float?) async throws {
+  var app = transactionTestApp(desiredVolume: 1, volumeBoost: 1, targetDeviceUID: nil)
+  app.routingState = savedVolume == nil ? .error : .monitorOnly
+  app.notes = "Couldn't take over."
+  let fixture = makeTransactionFixture(
+    apps: [app], device: transactionTestDevice(),
+    intent: savedVolume.map { PersistedAppAudioIntent(appID: app.logicalID, desiredVolume: $0) },
+    outcomes: savedVolume == nil ? [] : [.failed])
+  let store = fixture.store
+  await store.reapplyRestoredAudioState()
+  await settlePopover(store)
+  HostedView.setAssistiveClient(true)
+  defer { HostedView.setAssistiveClient(false) }
+  let popover = hostedPopover(store)
+  defer { popover.close() }
+  popover.settle()
+
+  try popover.perform("accessibilityPerformPress", on: "Try Test App again")
+  await settlePopover(store)
+
+  let row = try #require(store.session.apps.first)
+  #expect(row.routingState == .managed)
+  #expect(row.desiredVolume == savedVolume ?? 1)
+}
+
+@MainActor
+@Test func mutedBySoloEndsSoloFromTheMutedRow() async throws {
+  let music = popoverApp("music")
+  let call = popoverApp("call")
+  let fixture = makeTransactionFixture(apps: [music, call], device: transactionTestDevice())
+  let store = fixture.store
+  store.toggleSolo(for: call)
+  await settlePopover(store)
+  HostedView.setAssistiveClient(true)
+  defer { HostedView.setAssistiveClient(false) }
+  let popover = hostedPopover(store)
+  defer { popover.close() }
+  popover.settle()
+
+  try popover.perform("accessibilityPerformPress", on: "Muted by solo. End solo")
+  await settlePopover(store)
+
+  #expect(store.soloAppID == nil)
+  #expect(store.session.apps.allSatisfy { !$0.isMuted })
+}
+
 @MainActor
 @Test func thePopoverKeepsItsHeightWhenSoundStartsStopsOrIsMuted() async throws {
   let app = popoverApp("player")
   let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice())
   let store = fixture.store
-  let popover = HostedPopover(store)
+  let popover = hostedPopover(store)
   defer { popover.close() }
 
   let quiet = popover.height()
@@ -66,7 +161,7 @@ import WavesAudioCore
 @Test func theChosenAppearanceReachesThePopoverWindow() async throws {
   let fixture = makeTransactionFixture(apps: [popoverApp("player")], device: transactionTestDevice())
   let store = fixture.store
-  let popover = HostedPopover(store)
+  let popover = hostedPopover(store)
   defer { popover.close() }
 
   for (choice, expected) in [
@@ -82,10 +177,9 @@ import WavesAudioCore
 @MainActor
 @Test func everyPopoverControlSaysWhatItDoes() async throws {
   let fixture = makeTransactionFixture(apps: [popoverApp("player")], device: transactionTestDevice())
-  // SwiftUI builds the accessibility tree only for an assistive client.
-  setAssistiveClient(true)
-  defer { setAssistiveClient(false) }
-  let popover = HostedPopover(fixture.store)
+  HostedView.setAssistiveClient(true)
+  defer { HostedView.setAssistiveClient(false) }
+  let popover = hostedPopover(fixture.store)
   defer { popover.close() }
   _ = popover.height()
 
@@ -97,67 +191,10 @@ import WavesAudioCore
   await settlePopover(fixture.store)
 }
 
+/// The popover as the menu bar extra hosts it.
 @MainActor
-private func setAssistiveClient(_ isActive: Bool) {
-  NSApplication.shared.perform(
-    Selector(("accessibilitySetValue:forAttribute:")), with: isActive as NSNumber,
-    with: "AXEnhancedUserInterface" as NSString)
-}
-
-/// The popover in an offscreen window, as the menu bar extra hosts it.
-@MainActor
-private struct HostedPopover {
-  let window: NSWindow
-  private let host: NSHostingView<AnyView>
-
-  init(_ store: AppStore) {
-    _ = NSApplication.shared
-    host = NSHostingView(
-      rootView: AnyView(
-        MenuBarMixerView().environment(store).frame(width: MenuBarLayout.panelWidth)))
-    window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: MenuBarLayout.panelWidth, height: 600),
-      styleMask: [.borderless], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-  }
-
-  /// Lets SwiftUI apply pending changes, then measures.
-  func height() -> CGFloat {
-    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-    host.layoutSubtreeIfNeeded()
-    return host.fittingSize.height
-  }
-
-  /// What an assistive client reads as the name of each button, menu and slider.
-  func controlNames() -> [String] {
-    var names: [String] = []
-    func read(_ element: NSObject, _ name: String) -> Any? {
-      let selector = Selector((name))
-      return element.responds(to: selector)
-        ? element.perform(selector)?.takeUnretainedValue() : nil
-    }
-    func visit(_ element: Any) {
-      guard let element = element as? NSObject else { return }
-      let role = read(element, "accessibilityRole") as? String
-      if ["AXButton", "AXMenuButton", "AXSlider"].contains(role) {
-        let title = read(element, "accessibilityTitle")
-        let text = (title as? NSAttributedString)?.string ?? title as? String
-        let label = read(element, "accessibilityLabel") as? String
-        names.append([label, text].compactMap(\.self).first { !$0.isEmpty } ?? "")
-      }
-      // A scroll bar's parts are the system's.
-      if role == "AXScrollBar" { return }
-      (read(element, "accessibilityChildren") as? [Any])?.forEach(visit)
-    }
-    visit(host)
-    return names
-  }
-
-  func close() {
-    window.contentView = nil
-    window.close()
-  }
+private func hostedPopover(_ store: AppStore) -> HostedView {
+  HostedView(MenuBarMixerView().environment(store), width: MenuBarLayout.panelWidth)
 }
 
 private func popoverApp(_ id: String) -> AudioApp {

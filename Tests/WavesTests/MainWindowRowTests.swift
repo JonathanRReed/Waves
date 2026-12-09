@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 import WavesAudioCore
 
@@ -41,6 +42,56 @@ struct MainWindowRowTests {
       MixerRowBlock(app: released, isExcluded: false, outputIDs: ["speakers", "headphones"]) == nil)
     // Before the first device scan nothing is known to be missing.
     #expect(MixerRowBlock(app: released, isExcluded: false, outputIDs: []) == nil)
+  }
+
+  @MainActor
+  @Test("Equalizer and boost can be reached before the pointer is over the row")
+  func hiddenRowToolsStayAccessible() {
+    let app = transactionTestApp()
+    let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice())
+    HostedView.setAssistiveClient(true)
+    defer { HostedView.setAssistiveClient(false) }
+    let row = HostedView(MixerRowView(app: app).environment(fixture.store), width: 700, height: 100)
+    defer { row.close() }
+    row.settle()
+
+    #expect(row.controlNames().contains("Open equalizer for Test App"))
+    #expect(row.controlNames().contains("Boost for Test App"))
+  }
+
+  @MainActor
+  @Test("Adaptive Mix priorities can be set before it is turned on")
+  func prioritiesAreOfferedWhileAdaptiveMixIsOff() {
+    let fixture = makeTransactionFixture(apps: [transactionTestApp()], device: transactionTestDevice())
+    #expect(fixture.store.preferences.adaptiveMixMode == .off)
+    HostedView.setAssistiveClient(true)
+    defer { HostedView.setAssistiveClient(false) }
+    let sound = HostedView(
+      SoundWorkspaceView().environment(fixture.store), width: 800, height: 1200)
+    defer { sound.close() }
+    sound.settle()
+
+    #expect(sound.controlNames().contains("Priority for Test App"))
+  }
+
+  @MainActor
+  @Test("An assistive adjustment moves an equalizer band half a decibel")
+  func equalizerBandStepsByHalfADecibel() throws {
+    var gains: [Float] = []
+    HostedView.setAssistiveClient(true)
+    defer { HostedView.setAssistiveClient(false) }
+    let row = HostedView(
+      EqualizerBandRow(band: EqualizerBandCatalog.simple[0], gainDB: 1, tint: .blue) {
+        gains.append($0)
+      },
+      width: 500, height: 60)
+    defer { row.close() }
+    row.settle()
+
+    try row.perform("accessibilityPerformIncrement", on: "Low gain")
+    try row.perform("accessibilityPerformDecrement", on: "Low gain")
+
+    #expect(gains == [1.5, 0.5])
   }
 
   @MainActor
