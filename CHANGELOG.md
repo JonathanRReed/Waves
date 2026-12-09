@@ -6,22 +6,36 @@ All notable changes to Waves are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-09
+
 ### Added
-- App sliders use colors from their icons and show the audio level inside the track. The Playing list shows when an app went quiet.
+- App sliders take their color from the app's icon and show the audio level inside the track, so you can see which app is making the sound. The Playing list shows when an app went quiet.
 - Option-click an app's speaker to hear only that app. Option-click again to restore the mutes Waves applied for solo.
 - Click Back to the previous percentage to undo a volume drag. Double-click the slider knob to set it to 100%.
 - Forget one app's saved level for the current system output without clearing Volume Memory for other apps.
 - Settings > Diagnostics lists unreadable settings files and says whether Waves kept the originals.
+- A row whose chosen output is disconnected says so and offers Choose Output. Choosing one keeps the app's saved level.
+- When `waves://` links are off, Waves says so when one arrives and offers a Turn On button.
 
 ### Changed
-- The mixer window, menu bar and Settings use flat lists. Hover over or select an app in the mixer window to show its EQ and boost controls.
+- The mixer window, menu bar and Settings use flat lists. Hover over or select an app in the mixer window to show its EQ and boost controls. The Live list is now called Playing.
+- With the window closed and apps playing, Waves used about 15% of a core in our 1.8.0 measurements and about 2% now. Memory with apps playing went from about 240 MB to about 80 MB. These were measured on one Mac that was busy with other work, so treat them as a rough guide.
+- On macOS 27, a new app appears in Playing about a tenth of a second after it starts making sound. 1.8.0 took a few seconds.
 - `wavesctl --confirm` waits for a volume or mute result. Volume and mute commands without the flag acknowledge the request as soon as Waves accepts it.
 
 ### Fixed
+- Apps play correctly on outputs that are not plain stereo, such as multichannel interfaces.
+- A managed app that starts a new audio process joins its existing route at once.
+- Background helper processes that are not apps no longer show up as rows.
+- Setup says when audio capture is denied and points to Screen & System Audio Recording > System Audio Recording Only. Waves no longer reports capture as allowed when macOS says it is not.
+- Waves restores saved audio settings after an app relaunches, the output changes, or a profile is applied, and writes them in order so an older change cannot overwrite a newer one. Every unreadable settings file is kept.
+- Changing an app whose saved output is disconnected no longer replaces its saved output, volume and boost with the defaults. If the route cannot be built because that output is missing, Waves says so instead of blaming permissions.
+- A mute you set during a call or solo is kept when the call or solo ends.
+- Keyboard shortcuts, `waves://` links, external control and the tour act on the app you meant.
+- Waves reconnects to Wave Link after Wave Link restarts, and external control reports what Wave Link actually did.
+- The equalizer and voice analysis no longer do work on the audio thread that could make it stall under load.
 - Scripts using `wavesctl raw` can read the daemon's JSON error response with exit-on-error enabled.
 - A fast burst of volume requests on one socket can proceed while an earlier route change is still running.
-- Waves restores saved audio settings when a running app closes and reopens before the next refresh.
-- Rows with a disconnected output say that Waves no longer controls their volume or mute.
 
 ## [1.8.0] - 2026-11-16
 

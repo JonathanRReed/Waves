@@ -13,7 +13,7 @@ struct WhatsNewCard: View {
         VStack(alignment: .leading, spacing: 3) {
           Text("What’s New in Waves")
             .font(.title3.weight(.semibold))
-          Text("Profiles that bring back your whole mix, and sound that behaves.")
+          Text("A quieter mixer that shows who is making the sound.")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
@@ -29,10 +29,10 @@ struct WhatsNewCard: View {
       }
 
       VStack(alignment: .leading, spacing: 8) {
-        whatsNewLine("Save Current Mix, with EQ and outputs in profiles", symbol: "square.stack.3d.up.fill")
-        whatsNewLine("Call muting that can follow the microphone", symbol: "phone.fill")
-        whatsNewLine("Sliders that follow loudness, and click-free changes", symbol: "speaker.wave.2.fill")
-        whatsNewLine("Shortcuts recipes and a bundled command-line tool", symbol: "keyboard")
+        whatsNewLine("Sliders in each app's color, with its level inside", symbol: "slider.horizontal.3")
+        whatsNewLine("Option-click a speaker to hear only that app", symbol: "headphones")
+        whatsNewLine("Back to undo a volume drag", symbol: "arrow.uturn.backward")
+        whatsNewLine("Much lighter on CPU and memory when closed", symbol: "bolt.fill")
       }
 
       HStack {
