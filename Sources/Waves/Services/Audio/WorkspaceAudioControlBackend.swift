@@ -33,6 +33,7 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
   /// commit cannot be skipped as unchanged.
   private var routesMovedByDrag: Set<String> = []
   private var legacyGeneration: UInt64 = 0
+  private var latestProfileGeneration: UInt64 = 0
   private var isStarted = false
   var isShuttingDown = false
   var lifecycleEpoch: UInt64 = 0
@@ -596,7 +597,10 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
   }
 
   func applyAppIntent(_ intent: AppRouteIntent) async -> AppIntentApplyResult {
-    await applyAppIntent(intent, routerActivity: nil)
+    if intent.reason == .profileApply {
+      latestProfileGeneration = max(latestProfileGeneration, intent.generation)
+    }
+    return await applyAppIntent(intent, routerActivity: nil)
   }
 
   private func applyAppIntent(
@@ -1058,6 +1062,8 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
         backendStatus: snapshot.backendStatus
       )
     }
+    latestProfileGeneration = max(latestProfileGeneration, generation)
+    legacyGeneration = max(legacyGeneration, generation)
     var rows: [ProfileRowApplyResult] = []
     rows.reserveCapacity(profile.entries.count)
     let routerActivity = verifiedRouterActivityProvider?()
@@ -1070,6 +1076,18 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
             appID: entry.appID,
             generation: generation,
             outcome: .membershipOnly,
+            resultingApp: nil
+          ))
+        continue
+      }
+
+      guard !Task.isCancelled, generation == latestProfileGeneration else {
+        rows.append(
+          ProfileRowApplyResult(
+            entryIndex: entryIndex,
+            appID: entry.appID,
+            generation: generation,
+            outcome: .superseded,
             resultingApp: nil
           ))
         continue
@@ -1959,6 +1977,13 @@ actor WorkspaceAudioControlBackend: AudioControlBackend {
       }
 
       let liveController = controllers[previous.id].flatMap { $0.isActive ? $0 : nil }
+      if liveController == nil,
+        let previousLifetime = previous.runtimeIdentity?.lifetime,
+        let candidateLifetime = candidate.runtimeIdentity?.lifetime,
+        previousLifetime != candidateLifetime
+      {
+        return candidate
+      }
       let conflictsWithLiveOwner: Bool
       if let liveController, let owner = previous.runtimeIdentity {
         let sameFamily =

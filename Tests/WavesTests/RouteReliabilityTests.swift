@@ -442,7 +442,6 @@ private func mutedRouteThroughAFailedFormatRebuild() async throws -> RouteFixtur
 @Test func aRouteWhoseAggregateSilentlyStoppedIsRebuilt() async throws {
   let fixture = RouteFixture(apps: [routeTestApp()])
   try await fixture.installInitialRoutes()
-  let backend = fixture.backend
 
   // The device dropped and returned too fast for any listener to see, and
   // #1's aggregate stopped rendering. The app keeps playing into its tap.
@@ -1435,6 +1434,26 @@ private func foregroundPlayerFixture() -> RouteFixture {
     await maintenancePass(fixture, from: 20 + pass * 20)
   }
   #expect(fixture.events.creations == 0)
+}
+
+@Test func aRelaunchedAppStartsAtItsOwnLevelBeforeWavesRestoresAudio() async throws {
+  let fixture = foregroundPlayerFixture()
+  try await fixture.installInitialRoutes()
+  let backend = fixture.backend
+  let applied = await backend.applyAppIntent(
+    routeIntent(appID: playerID, volume: 0.3, generation: 10, isMuted: true))
+  try #require(applied.outcome == .applied)
+  let identity = try #require(applied.resultingApp?.runtimeIdentity)
+  await backend.releaseControllers(forRuntimeIdentity: identity)
+
+  fixture.relaunch(bundleID: playerID)
+  fixture.audiblePIDs.value = [901]
+  let relaunched = try await backend.refresh()
+  let row = try #require(relaunched.apps.first)
+  #expect(row.runtimeIdentity?.lifetime.pid == 901)
+  #expect(row.routingState == .live)
+  #expect(!row.isMuted)
+  #expect(row.desiredVolume == 1)
 }
 
 @Test func aTapHeldForAnEarlierProcessDoesNotClaimTheRelaunchedApp() async throws {
