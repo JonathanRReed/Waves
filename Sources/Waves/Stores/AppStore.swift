@@ -910,19 +910,9 @@ final class AppStore {
   func setOutputDevice(_ device: AudioDevice?, for app: AudioApp) {
     guard requireAudioRunning() else { return }
     guard !isExcluded(app) else { return }
-    var overrides = AppIntentOverrides(targetDeviceUID: device?.id, replacesTargetDevice: true)
-    // A restore that failed on a missing output left the row at the app's own
-    // level. Choosing another output carries the saved one with it.
-    if app.targetDeviceUID == nil, app.routingState != .managed,
-      let saved = preferences.appAudioIntents[app.logicalID], saved.targetDeviceUID != nil
-    {
-      overrides.desiredVolume = saved.desiredVolume
-      overrides.isMuted = saved.isMuted
-      overrides.volumeBoost = saved.volumeBoost
-    }
     startAppIntentTransaction(
       forAppID: app.logicalID,
-      overrides: overrides,
+      overrides: AppIntentOverrides(targetDeviceUID: device?.id, replacesTargetDevice: true),
       reason: .userEdit,
       persistencePolicy: .acceptedUserIntent(updateDevicePreset: false),
       feedbackPolicy: .directControl(

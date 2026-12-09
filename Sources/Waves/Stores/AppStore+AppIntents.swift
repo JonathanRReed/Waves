@@ -140,6 +140,29 @@ extension AppStore {
     ).value
   }
 
+  /// A restore that failed on a missing output leaves the row at the app's own
+  /// settings, with the user's choice only on disk. A change made from that row
+  /// starts from the saved settings, or accepting it would save the defaults
+  /// over them.
+  private func startingFromSavedSettings(
+    _ overrides: AppIntentOverrides, appID: String, reason: AppRouteIntentReason
+  ) -> AppIntentOverrides {
+    guard reason == .userEdit, overrides.isExcluded != true,
+      let row = session.apps.first(matchingAppKey: appID),
+      row.targetDeviceUID == nil, row.routingState != .managed,
+      let saved = preferences.appAudioIntents[appID], let output = saved.targetDeviceUID
+    else { return overrides }
+    var result = overrides
+    result.desiredVolume = result.desiredVolume ?? saved.desiredVolume
+    result.isMuted = result.isMuted ?? saved.isMuted
+    result.volumeBoost = result.volumeBoost ?? saved.volumeBoost
+    if !result.replacesTargetDevice {
+      result.targetDeviceUID = output
+      result.replacesTargetDevice = true
+    }
+    return result
+  }
+
   @discardableResult
   func startAppIntentTransaction(
     forAppID appID: String,
@@ -168,7 +191,7 @@ extension AppStore {
       persistedEqualizer: preferences.appAudioIntents[appID]?.equalizerSettings,
       legacyEqualizer: preferences.appEqualizerSettings[appID],
       isExcluded: preferences.excludedAppIDs.contains(appID),
-      overrides: overrides,
+      overrides: startingFromSavedSettings(overrides, appID: appID, reason: reason),
       reason: reason,
       optimistic: optimistic
     )

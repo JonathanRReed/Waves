@@ -98,6 +98,34 @@ import WavesAudioCore
   #expect(await fixture.backend.recordedIntents().map(\.reason) == [.volumeDrag, .userEdit])
 }
 
+// MARK: - A chosen output that was missing
+
+@MainActor
+@Test func aChangeAfterAFailedRestoreKeepsTheSavedOutputAndSettings() async throws {
+  // What a restore leaves behind when the chosen output was missing: an
+  // unmanaged row at the app's own settings, with the choice only on disk.
+  var app = transactionTestApp(desiredVolume: 1, volumeBoost: 1, targetDeviceUID: nil)
+  app.routingState = .recent
+  let fixture = makeTransactionFixture(
+    apps: [app],
+    device: transactionTestDevice(),
+    intent: PersistedAppAudioIntent(
+      appID: app.logicalID, desiredVolume: 0.3, volumeBoost: 2, targetDeviceUID: "device.headphones")
+  )
+
+  fixture.store.setMuted(true, for: app)
+  await fixture.store.drainAppIntentTransactions()
+
+  let sent = try #require(await fixture.backend.recordedIntents().last)
+  #expect(sent.targetDeviceUID == "device.headphones")
+  #expect(sent.desiredVolume == 0.3)
+  let saved = try #require(fixture.preferencesStore.value.appAudioIntents[app.logicalID])
+  #expect(saved.targetDeviceUID == "device.headphones")
+  #expect(saved.desiredVolume == 0.3)
+  #expect(saved.volumeBoost == 2)
+  #expect(saved.isMuted)
+}
+
 // MARK: - Played 8s ago
 
 @MainActor
