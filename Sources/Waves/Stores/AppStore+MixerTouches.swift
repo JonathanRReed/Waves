@@ -94,6 +94,13 @@ extension AppStore {
     next.appID = app.logicalID
     next.userChangedAppIDs = []
     next.mutedAppIDs.remove(app.logicalID)
+    // Mutes an ended solo could not lift belong to this one now. Left with the
+    // ended solo, its retry would unmute them while this solo is on.
+    let carried = endedSoloMutedAppIDs.filter { appID in
+      appID != app.logicalID && session.apps.first(matchingAppKey: appID).map(isSoloMuted) == true
+    }
+    next.mutedAppIDs.formUnion(carried)
+    endedSoloMutedAppIDs.subtract(carried)
     solo = next
     // The app the user chose to hear plays, whoever muted it, even a call.
     if app.isMuted {

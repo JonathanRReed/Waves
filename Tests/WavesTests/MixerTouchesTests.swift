@@ -438,6 +438,32 @@ func aMuteTheUserMakesDuringSoloOrACallSurvivesAVolumeEditThatOvertakesIt(during
 }
 
 @MainActor
+@Test func aNewSoloKeepsTheMutesAnEndedSoloCouldNotLift() async throws {
+  let first = soloApp("first")
+  let stuck = soloApp("stuck")
+  let second = soloApp("second")
+  let fixture = makeTransactionFixture(apps: [first, stuck, second], device: transactionTestDevice())
+  let store = fixture.store
+
+  store.toggleSolo(for: first)
+  await settleSolo(store)
+  await fixture.backend.failNextIntents(1)
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store) == ["stuck"], "the unmute did not land")
+
+  store.toggleSolo(for: try #require(store.session.apps.first { $0.logicalID == second.logicalID }))
+  await settleSolo(store)
+  await store.performSilentSessionRefresh()
+  await settleSolo(store)
+  #expect(muted(store) == ["first", "stuck"], "the retry of the ended solo must not unmute during the new one")
+
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store).isEmpty)
+}
+
+@MainActor
 @Test func aVolumeEditDuringSoloKeepsTheOutputsSavedMute() async throws {
   let target = soloApp("target")
   // Muted the last time it was saved on another output, unmuted on this one.
