@@ -22,11 +22,10 @@ struct MixerSettingsView: View {
         isOn: PreferenceBinding.durable(store: store, \.showRecentApps)
       )
       SettingsRow(
-        title: "Keep quiet apps listed",
-        note: "How long an app still counts as playing after its sound stops."
+        title: "Keep in Playing after sound stops"
       ) {
         Picker(
-          "Keep quiet apps listed",
+          "Keep in Playing after sound stops",
           selection: Binding(
             get: { store.preferences.liveListLinger },
             set: { store.setLiveListLinger($0) }

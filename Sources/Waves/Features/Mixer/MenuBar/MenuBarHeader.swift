@@ -43,7 +43,7 @@ struct MenuBarHeader: View {
       }
     } label: {
       HStack(spacing: 6) {
-        Image(systemName: store.session.currentDevice?.menuBarSymbolName ?? "speaker.slash")
+        Image(systemName: store.session.currentDevice?.outputSymbolName ?? "speaker.slash")
           .foregroundStyle(.secondary)
           .accessibilityHidden(true)
         Text(store.currentDeviceName)
@@ -69,7 +69,7 @@ struct MenuBarHeader: View {
 }
 
 extension AudioDevice {
-  var menuBarSymbolName: String {
+  var outputSymbolName: String {
     switch kind {
     case .builtInOutput: name.contains("MacBook") ? "laptopcomputer" : "hifispeaker"
     case .bluetooth: "headphones"

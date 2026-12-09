@@ -162,6 +162,21 @@ import Testing
   #expect(decoded.iconTIFFData == iconData)
 }
 
+@Test func audioAppDoesNotSaveOrRestoreMeterSamples() throws {
+  let app = AudioApp(id: "preview.app", displayName: "Preview", category: .media, peakLevel: 0.8, rmsLevel: 0.6)
+  let data = try JSONEncoder().encode(app)
+  var stored = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  #expect(stored["peakLevel"] == nil)
+  #expect(stored["rmsLevel"] == nil)
+
+  stored["peakLevel"] = 0.8
+  stored["rmsLevel"] = 0.6
+  let legacy = try JSONSerialization.data(withJSONObject: stored)
+  let restored = try JSONDecoder().decode(AudioApp.self, from: legacy)
+  #expect(restored.peakLevel == 0)
+  #expect(restored.rmsLevel == 0)
+}
+
 @Test func audioAppDerivesNonpersistedFoldedDisplayNameSortKey() throws {
   let apps = [
     AudioApp(id: "zoom", displayName: "Zoom", category: .media),

@@ -940,7 +940,9 @@ struct MixerKeyboardCommandsModifier: ViewModifier {
   private func handleKey(_ command: MixerKeyboardCommand) -> KeyPress.Result {
     guard let app = selectedApp else { return .ignored }
     let policy = MixerRouteControlPolicy(app: app)
-    if command != .togglePin, !policy.allowsAudioControl {
+    if command != .togglePin,
+      MixerRowBlock(app: app, isExcluded: store.isExcluded(app), outputIDs: Set(store.availableDevices.map(\.id))) != nil
+    {
       return .ignored
     }
     if command == .cycleBoost, !policy.allowsDSPControl { return .ignored }
@@ -1129,7 +1131,7 @@ private struct OutputDeviceMenu: View {
     Menu {
       Picker("Output device", selection: selection) {
         ForEach(devices) { device in
-          Label(device.name, systemImage: symbol(for: device.kind)).tag(device.id)
+          Label(device.name, systemImage: device.outputSymbolName).tag(device.id)
         }
       }
       .pickerStyle(.inline)
@@ -1137,7 +1139,7 @@ private struct OutputDeviceMenu: View {
     } label: {
       HStack(spacing: 7) {
         if let current = store.session.currentDevice {
-          Image(systemName: symbol(for: current.kind))
+          Image(systemName: current.outputSymbolName)
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
         }
@@ -1180,14 +1182,6 @@ private struct OutputDeviceMenu: View {
     )
   }
 
-  private func symbol(for kind: DeviceKind) -> String {
-    switch kind {
-    case .builtInOutput: "laptopcomputer"
-    case .bluetooth: "headphones"
-    case .display: "display"
-    case .virtual, .aggregate, .unknown: "hifispeaker"
-    }
-  }
 }
 
 /// Nothing while routes are healthy. Otherwise what is wrong, the diagnostic

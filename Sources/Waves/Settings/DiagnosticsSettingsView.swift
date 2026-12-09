@@ -33,6 +33,14 @@ struct DiagnosticsSettingsView: View {
         .settingsRow()
       }
 
+      if !store.recoveredStoreFiles.isEmpty {
+        SettingsSection(title: "Recovered files") {
+          ForEach(store.recoveredStoreFiles, id: \.store) { recovery in
+            valueRow(recovery.store.displayName.capitalized, recovery.backupURL.map { "Original kept as \($0.lastPathComponent)" } ?? "Original could not be kept")
+          }
+        }
+      }
+
       SettingsSection(title: "Audio") {
         valueRow("Output device", store.currentDeviceName)
         if let kind = store.session.currentDevice?.kind {

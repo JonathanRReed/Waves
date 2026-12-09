@@ -56,7 +56,7 @@ struct MenuBarAppRow: View {
         if let blockedReason {
           sentence(blockedReason)
           if MixerRouteControlPolicy(app: app).offersRecovery {
-            RouteRecoveryButton(app: app, compact: false)
+            RouteRecoveryButton(app: app)
               .font(.system(size: 11))
           }
         } else {
@@ -141,7 +141,7 @@ struct MenuBarAppRow: View {
     if app.targetDeviceUID != nil {
       let device = store.targetDevice(for: app)
       tag(
-        Text(Image(systemName: device?.menuBarSymbolName ?? "hifispeaker")),
+        Text(Image(systemName: device?.outputSymbolName ?? "hifispeaker")),
         help: "Plays on \(device?.name ?? "another output")")
     }
     AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)

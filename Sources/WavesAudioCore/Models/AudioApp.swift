@@ -22,6 +22,7 @@ public struct AudioApp: Identifiable, Codable, Hashable, Sendable {
   /// foreground focus. Never persisted because playback cannot survive relaunch.
   public var isProducingOutput: Bool
   public var isActive: Bool
+  /// Simulated levels used by the preview backend.
   public var peakLevel: Float
   public var rmsLevel: Float
   public var desiredVolume: Float
@@ -147,8 +148,6 @@ public struct AudioApp: Identifiable, Codable, Hashable, Sendable {
     case iconTIFFData
     case category
     case isActive
-    case peakLevel
-    case rmsLevel
     case desiredVolume
     case appliedVolume
     case isMuted
@@ -173,8 +172,6 @@ public struct AudioApp: Identifiable, Codable, Hashable, Sendable {
     let iconTIFFData = try container.decodeIfPresent(Data.self, forKey: .iconTIFFData)
     let category = try container.decodeIfPresent(AppCategory.self, forKey: .category) ?? .unknown
     let isActive = try container.decodeIfPresent(Bool.self, forKey: .isActive) ?? false
-    let peakLevel = try container.decodeIfPresent(Float.self, forKey: .peakLevel) ?? 0
-    let rmsLevel = try container.decodeIfPresent(Float.self, forKey: .rmsLevel) ?? 0
     let desiredVolume = try container.decodeIfPresent(Float.self, forKey: .desiredVolume) ?? 1
     let appliedVolume = try container.decodeIfPresent(Float.self, forKey: .appliedVolume)
     let isMuted = try container.decodeIfPresent(Bool.self, forKey: .isMuted) ?? false
@@ -197,8 +194,6 @@ public struct AudioApp: Identifiable, Codable, Hashable, Sendable {
       iconTIFFData: iconTIFFData,
       category: category,
       isActive: isActive,
-      peakLevel: peakLevel,
-      rmsLevel: rmsLevel,
       desiredVolume: desiredVolume,
       appliedVolume: appliedVolume,
       isMuted: isMuted,
@@ -223,8 +218,6 @@ public struct AudioApp: Identifiable, Codable, Hashable, Sendable {
     try container.encodeIfPresent(iconName, forKey: .iconName)
     try container.encode(category, forKey: .category)
     try container.encode(isActive, forKey: .isActive)
-    try container.encode(peakLevel, forKey: .peakLevel)
-    try container.encode(rmsLevel, forKey: .rmsLevel)
     try container.encode(desiredVolume, forKey: .desiredVolume)
     try container.encodeIfPresent(appliedVolume, forKey: .appliedVolume)
     try container.encode(isMuted, forKey: .isMuted)

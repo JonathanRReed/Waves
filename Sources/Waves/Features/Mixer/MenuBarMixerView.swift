@@ -17,7 +17,7 @@ struct MenuBarMixerView: View {
           }
           .padding(.horizontal, MenuBarLayout.horizontalPadding)
         } else {
-          PrivacySetupSurface(style: .compact)
+          PrivacySetupSurface()
         }
 
         Divider()

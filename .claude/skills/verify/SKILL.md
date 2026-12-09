@@ -6,12 +6,14 @@ description: Verify the packaged Waves macOS app at its real GUI surface with is
 # Verify Waves at the GUI surface
 
 1. Build a fresh package with `./script/build_and_run.sh --release-check`, then run `--verify` and `--package-smoke` for package-level checks.
-2. Never activate Waves by name: `/Applications/Waves.app` may also be installed. Launch the exact candidate executable with isolated persistence:
+2. Launch by executable path. For preference isolation, use a separate macOS account or a copy with a test-only bundle identifier. The throwaway home redirects Waves' JSON stores. `UserDefaults` uses the bundle identifier. See how the [benchmark](../../../script/bench/README.md) uses its `.bench` identifier.
+   Set `WAVES_VERIFY_EXECUTABLE` to the absolute path of the test copy's `Contents/MacOS/Waves` before running this command.
+
    ```bash
    ROOT=$(mktemp -d /tmp/waves-verify.XXXXXX)
    mkdir -p "$ROOT/home"
    HOME="$ROOT/home" CFFIXED_USER_HOME="$ROOT/home" \
-     "$PWD/dist/Waves.app/Contents/MacOS/Waves" >"$ROOT/app.log" 2>&1 &
+     "$WAVES_VERIFY_EXECUTABLE" >"$ROOT/app.log" 2>&1 &
    PID=$!
    ```
 3. Activate only that PID with `NSRunningApplication(processIdentifier:)`. Find its window through `CGWindowListCopyWindowInfo` using the owner PID, then capture it with `screencapture -l <window-id>`.

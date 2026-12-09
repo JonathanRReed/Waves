@@ -49,7 +49,7 @@ struct MainWindowRowTests {
     let directory = FileManager.default.temporaryDirectory
       .appendingPathComponent("waves-saved-level-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let app = rowApp()
+    let app = rowApp(target: "headphones")
     let speakers = AudioDevice(id: "speakers", name: "Speakers", kind: .builtInOutput)
     var preferences = UserPreferences()
     preferences.hasCompletedPrivacySetup = true
@@ -90,7 +90,7 @@ struct MainWindowRowTests {
     await store.drainPersistenceTasks()
 
     #expect(!store.hasSavedLevelForCurrentOutput(app))
-    let onDisk = await presetsStore.load().deviceVolumes
+    let onDisk = presetsStore.load().deviceVolumes
     #expect(onDisk["speakers"]?[app.logicalID] == nil)
     #expect(onDisk["speakers"]?["com.example.other"] != nil)
     #expect(onDisk["headphones"]?[app.logicalID] != nil)

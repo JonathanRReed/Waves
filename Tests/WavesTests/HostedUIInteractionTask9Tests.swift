@@ -106,6 +106,30 @@ struct HostedUIInteractionTask9Tests {
   }
 
   @MainActor
+  @Test func volumeAndMuteKeysLeaveAnAppWithADisconnectedOutputAlone() async throws {
+    var app = task9InteractionApp(state: .error)
+    app.targetDeviceUID = "disconnected.output"
+    let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice())
+    fixture.store.availableDevices = [transactionTestDevice()]
+    let surface = try Task9HostedSurface(
+      rootView: Text("Mixer keyboard target")
+        .focusable()
+        .modifier(MixerKeyboardCommandsModifier(selectedAppID: .constant(app.id), apps: [app]))
+        .environment(fixture.store)
+        .frame(width: 500, height: 180)
+    )
+    defer { surface.close() }
+    try surface.focusKeyboardTarget()
+    surface.sendKey("m", keyCode: UInt16(kVK_ANSI_M))
+    surface.sendKey("=", keyCode: UInt16(kVK_ANSI_Equal))
+    await fixture.store.drainAppIntentTransactions()
+
+    #expect(await fixture.backend.recordedIntents().isEmpty)
+    #expect(fixture.store.session.apps.first?.isMuted == false)
+    #expect(fixture.store.session.apps.first?.desiredVolume == app.desiredVolume)
+  }
+
+  @MainActor
   @Test func hostedSettingsSidebarArrowKeyChangesTheVisiblePaneSelection() async throws {
     let fixture = try await makeTask9InteractionFixture(
       app: task9InteractionApp(),
@@ -132,11 +156,10 @@ struct HostedUIInteractionTask9Tests {
   }
 
   @MainActor
-  @Test(arguments: [false, true])
-  func hostedFullAndCompactRecoveryButtonsInvokeTheGlobalAction(compact: Bool) async throws {
+  @Test func hostedRecoveryButtonInvokesTheGlobalAction() async throws {
     let announcements = Task9AnnouncementRecorder()
     let exhausted = task9InteractionApp(
-      id: compact ? "compact.recovery" : "full.recovery",
+      id: "popover.recovery",
       state: .error,
       context: .geometryRecoveryExhausted
     )
@@ -148,7 +171,7 @@ struct HostedUIInteractionTask9Tests {
     )
     defer { fixture.cleanup() }
     let surface = try Task9HostedSurface(
-      rootView: RouteRecoveryButton(app: exhausted, compact: compact)
+      rootView: RouteRecoveryButton(app: exhausted)
         .environment(fixture.store)
         .frame(width: 320, height: 120)
     )
@@ -335,15 +358,6 @@ struct HostedUIInteractionTask9Tests {
     #expect(actions.map(\.name) == ["Pin", "Exclude from Waves"])
     actions.forEach { $0.perform() }
     #expect(actionInvocations == ["pin", "exclude"])
-
-    #expect(
-      MixerRowAccessibility.focusOrder(compact: false, offersRecovery: true)
-        == [.recovery, .volume, .boost, .equalizer, .mute]
-    )
-    #expect(
-      MixerRowAccessibility.focusOrder(compact: true, offersRecovery: true)
-        == [.recovery, .volume, .boost, .equalizer, .mute]
-    )
 
     let playing = task9InteractionApp(id: "playing", name: "Playing", state: .live)
     let attention = task9InteractionApp(id: "attention", name: "Attention", state: .error)

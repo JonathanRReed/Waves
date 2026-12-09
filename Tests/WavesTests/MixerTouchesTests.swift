@@ -69,15 +69,12 @@ import WavesAudioCore
 // MARK: - Dragging
 
 @MainActor
-@Test func aDragOnAManagedAppSendsLightStepsThenOneFullChange() async throws {
+@Test func aDragOnAManagedAppSendsLightStepsThenOneFullChange() async {
   let app = transactionTestApp(desiredVolume: 0.8)
   let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice())
 
   fixture.store.setDesiredVolume(0.6, for: app)
-  let deadline = ContinuousClock.now + .seconds(60)
-  while await fixture.backend.recordedIntents().isEmpty, ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(10))
-  }
+  await fixture.store.drainAppIntentTransactions()
   fixture.store.commitDesiredVolume(for: app)
   await fixture.store.drainAppIntentTransactions()
 
