@@ -442,6 +442,8 @@ import WavesAudioCore
   fixture.store.setAutoPauseMusicEnabled(false)
   fixture.store.setAutoRestoreDeviceEnabled(false)
   fixture.store.checkAutoPauseMusic()
+  // Before the first suspension: the notice dismisses itself after a few seconds.
+  #expect(fixture.store.toasts.count { $0.title == "Finish setup" } == 1)
   await fixture.store.applyAutomaticConferencingTransition(isConferencingActive: true)
   let result = await fixture.store.applyAppIntent(
     forAppID: cachedApp.logicalID,
@@ -461,7 +463,6 @@ import WavesAudioCore
   #expect(fixture.store.preferences.pinnedAppIDs.isEmpty)
   #expect(fixture.store.preferences.autoPauseMusicForConferencing)
   #expect(fixture.store.preferences.autoRestoreDevice)
-  #expect(fixture.store.toasts.count { $0.title == "Finish setup" } == 1)
 
   fixture.store.endLiveLevels()
   _ = await fixture.store.shutdown()
