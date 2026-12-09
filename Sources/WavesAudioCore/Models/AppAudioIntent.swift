@@ -65,6 +65,10 @@ public enum AppRouteIntentReason: Hashable, Sendable {
   case devicePresetRestore
   case profileApply
   case automation
+  /// "Hear only this app" muting another app for a moment, and the unmute
+  /// that ends it. A bridge to another program refuses it, because Waves
+  /// could not put that program back if it quit during solo.
+  case solo
   case deviceChange
   case routeRecovery
 }

@@ -17,6 +17,8 @@ extension AppStore {
   /// level stay as they are.
   func forgetSavedLevelForCurrentOutput(_ app: AudioApp) {
     guard hasSavedLevelForCurrentOutput(app), let deviceID = currentDeviceID else { return }
+    appIntentCoordinator.supersedeDevicePresetMutation(
+      key: Self.devicePresetMutationKey(deviceID: deviceID, appID: app.logicalID))
     deviceVolumePresets.deviceVolumes[deviceID]?.removeValue(forKey: app.logicalID)
     if deviceVolumePresets.deviceVolumes[deviceID]?.isEmpty == true {
       deviceVolumePresets.deviceVolumes.removeValue(forKey: deviceID)

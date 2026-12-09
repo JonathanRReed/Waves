@@ -245,6 +245,7 @@ extension AppStore {
           && (mutingOnly?.contains($0.logicalID) ?? true)
       }
       for app in musicApps {
+        guard appIntentCoordinator.claimAutomaticMute(for: app.logicalID) else { continue }
         let result = await applyAppIntent(
           forAppID: app.logicalID,
           overrides: AppIntentOverrides(
@@ -266,17 +267,14 @@ extension AppStore {
           logger.error(
             "Call mute did not commit for \(app.displayName, privacy: .public): \(String(describing: result.outcome), privacy: .public)"
           )
+          if session.apps.first(matchingAppKey: app.logicalID)?.isMuted != true {
+            appIntentCoordinator.releaseAutomaticMute(for: app.logicalID)
+          }
           continue
         }
         if let index = session.apps.firstIndex(matchingAppKey: app.logicalID) {
           session.apps[index].muteSource = .autoConferencing
         }
-        guard
-          appIntentCoordinator.claimAutomaticMute(
-            for: app.logicalID,
-            generation: result.generation
-          )
-        else { continue }
         mutedNames.append(app.displayName)
         logger.info("Muted media app for a call: \(app.displayName, privacy: .public)")
       }

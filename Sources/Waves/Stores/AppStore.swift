@@ -115,8 +115,8 @@ final class AppStore {
   /// When each app last stopped being audible. In memory only.
   var lastAudibleAt: [String: Date] = [:]
   var volumeUndo: [String: VolumeUndo] = [:]
-  /// Volume at the first slider event of a gesture, keyed by app.
-  @ObservationIgnored var volumeGestureOrigins: [String: Float] = [:]
+  /// Volume and output at the first slider event of a gesture, keyed by app.
+  @ObservationIgnored var volumeGestureOrigins: [String: VolumeUndo] = [:]
   /// Menu bar rows as they stood when a volume gesture began.
   var heldMenuBarAppList: MenuBarAppListSnapshot?
   var solo: SoloSession?

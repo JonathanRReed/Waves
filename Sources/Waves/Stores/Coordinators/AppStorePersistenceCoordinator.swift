@@ -332,6 +332,7 @@ private final class OrderedSnapshotWriter<Value> {
     let onDurable: @MainActor () -> Void
     var error: Error?
     var isComplete = false
+    var resume: CheckedContinuation<Void, Never>?
 
     init(
       generation: UInt64,
@@ -374,12 +375,10 @@ private final class OrderedSnapshotWriter<Value> {
     let waiter = Waiter(generation: queue(value), merge: merge, onDurable: onDurable)
     waiters.append(waiter)
     startIfNeeded()
-    while !waiter.isComplete {
-      guard let task else {
-        waiter.error = CancellationError()
-        break
-      }
-      await task.value
+    // Resumed by the write that covers this snapshot, not when the runner
+    // finishes the later writes queued behind it.
+    if !waiter.isComplete {
+      await withCheckedContinuation { waiter.resume = $0 }
     }
     if let error = waiter.error { throw error }
   }
@@ -442,6 +441,10 @@ private final class OrderedSnapshotWriter<Value> {
     for waiter in finished {
       waiter.error = error
       waiter.isComplete = true
+      defer {
+        waiter.resume?.resume()
+        waiter.resume = nil
+      }
       guard error == nil else { continue }
       // A snapshot queued during this write was taken before `onDurable`
       // put the saved values in memory.

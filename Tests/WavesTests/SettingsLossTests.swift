@@ -243,6 +243,81 @@ private final class GatedDevicePresetsStore: DeviceVolumePresetsPersisting, @unc
   func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
 }
 
+@MainActor
+@Test func forgettingASavedLevelIsNotUndoneByAnEarlierEditStillSaving() async throws {
+  let app = transactionTestApp(desiredVolume: 0.8)
+  let device = transactionTestDevice()
+  let fixture = makeTransactionFixture(
+    apps: [app], device: device, preset: AppVolumeSettings(desiredVolume: 0.8, isMuted: false, volumeBoost: 2))
+  let store = fixture.store
+  fixture.preferencesStore.configureFailingSaves(count: 0, suspendFirst: true)
+
+  store.commitDesiredVolume(0.3, for: app)
+  await fixture.preferencesStore.waitUntilFirstSaveIsSuspended()
+  store.forgetSavedLevelForCurrentOutput(try #require(store.session.apps.first))
+  fixture.preferencesStore.resumeFirstSave()
+  await settle(store)
+
+  #expect(!store.hasSavedLevelForCurrentOutput(try #require(store.session.apps.first)))
+  #expect(fixture.presetsStore.value.getVolumeSettings(for: app.logicalID, deviceID: device.id) == nil)
+}
+
+@MainActor
+@Test func aDurableSaveReturnsOnceItsOwnWriteLandsNotAfterLaterOnes() async {
+  let presets = SteppedDevicePresetsStore()
+  let coordinator = AppStorePersistenceCoordinator(
+    preferencesStore: TransactionPreferencesStore(),
+    profileStore: TransactionProfilesStore(),
+    sessionStore: TransactionSessionStore(),
+    devicePresetsStore: presets,
+    initialPreferences: UserPreferences(),
+    initialDevicePresets: DeviceVolumePresets()
+  )
+  var finished = false
+  let durableSave = Task { @MainActor in
+    try? await coordinator.saveDevicePresetsDurably(DeviceVolumePresets())
+    finished = true
+  }
+  await waitFor { presets.suspendedCount == 1 }
+  // A background write queues behind it and is slow to land.
+  coordinator.enqueueDevicePresets(DeviceVolumePresets())
+  presets.resumeNext()
+  await waitFor { presets.suspendedCount == 1 && presets.savedCount == 1 }
+  await waitFor { finished }
+  #expect(finished, "the caller waited on a write it does not need")
+
+  presets.resumeNext()
+  await durableSave.value
+  await coordinator.drain()
+}
+
+/// Holds every save until the test lets it through, one at a time.
+private final class SteppedDevicePresetsStore: DeviceVolumePresetsPersisting, @unchecked Sendable {
+  private let lock = NSLock()
+  private var gates: [CheckedContinuation<Void, Never>] = []
+  private var saves = 0
+
+  var suspendedCount: Int { lock.withLock { gates.count } }
+  var savedCount: Int { lock.withLock { saves } }
+
+  func load() -> DeviceVolumePresets { DeviceVolumePresets() }
+
+  func save(_ presets: DeviceVolumePresets) async throws {
+    await withCheckedContinuation { continuation in
+      lock.withLock { gates.append(continuation) }
+    }
+    lock.withLock { saves += 1 }
+  }
+
+  func resumeNext() {
+    let gate = lock.withLock { gates.isEmpty ? nil : gates.removeFirst() }
+    gate?.resume()
+  }
+
+  func flush() async throws {}
+  func consumeCorruptFileRecovery() -> CorruptFileRecovery? { nil }
+}
+
 // MARK: - Profiles
 
 @MainActor

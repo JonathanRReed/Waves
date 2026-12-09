@@ -51,6 +51,23 @@ import WavesAudioCore
 }
 
 @MainActor
+@Test func aDragThatEndsOnAnotherOutputOffersNoBackToFromTheFirst() async throws {
+  let app = transactionTestApp(desiredVolume: 0.8, targetDeviceUID: nil)
+  let original = transactionTestDevice()
+  let headphones = AudioDevice(id: "device.headphones", name: "Headphones", kind: .bluetooth)
+  let fixture = makeTransactionFixture(apps: [app], device: original, extraOutputDevices: [headphones])
+
+  fixture.store.setDesiredVolume(0.5, for: app)
+  await fixture.backend.replaceCurrentDevice(headphones)
+  fixture.store.handleDeviceChange()
+  await settle(fixture.store) { $0.currentDeviceID == headphones.id }
+  fixture.store.commitDesiredVolume(for: try #require(fixture.store.session.apps.first))
+  await fixture.store.drainAppIntentTransactions()
+
+  #expect(fixture.store.volumeUndoTarget(for: try #require(fixture.store.session.apps.first)) == nil)
+}
+
+@MainActor
 @Test func backToIsForgottenWhenAProfileSetsTheLevel() async throws {
   let app = transactionTestApp(desiredVolume: 0.8)
   let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice())
@@ -298,6 +315,151 @@ import WavesAudioCore
   #expect(muted(store).isEmpty)
 }
 
+@MainActor
+@Test func aVolumeEditWhileASoloMuteIsOnItsWayDoesNotSaveTheMute() async throws {
+  let target = soloApp("target")
+  let other = soloApp("other", volume: 0.5)
+  let fixture = makeTransactionFixture(
+    apps: [target, other], device: transactionTestDevice(), suspendFirstIntent: true)
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await fixture.backend.waitUntilFirstIntentIsSuspended()
+  // Solo's mute of "other" has not landed when the user moves its slider.
+  let pending = try #require(store.session.apps.first { $0.logicalID == other.logicalID })
+  store.commitDesiredVolume(0.3, for: pending)
+  await fixture.backend.resumeFirstIntent()
+  await settleSolo(store)
+
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.desiredVolume == 0.3)
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.isMuted == false)
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store).isEmpty)
+}
+
+@MainActor
+@Test func aSoloUnmuteThatFailsStaysSolosSoALaterEditDoesNotSaveIt() async throws {
+  let target = soloApp("target")
+  let other = soloApp("other", volume: 0.5)
+  let fixture = makeTransactionFixture(apps: [target, other], device: transactionTestDevice())
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  await fixture.backend.failNextIntents(1)
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store) == ["other"], "the unmute did not land")
+
+  store.commitDesiredVolume(0.3, for: try #require(store.session.apps.first { $0.logicalID == other.logicalID }))
+  await settleSolo(store)
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.isMuted == false)
+  #expect(fixture.presetsStore.value.getVolumeSettings(for: other.logicalID, deviceID: transactionTestDevice().id)?.isMuted == false)
+}
+
+@MainActor
+@Test func aVolumeEditDuringSoloKeepsTheOutputsSavedMute() async throws {
+  let target = soloApp("target")
+  // Muted the last time it was saved on another output, unmuted on this one.
+  let other = soloApp("other", volume: 0.5)
+  let fixture = makeTransactionFixture(
+    apps: [target, other],
+    device: transactionTestDevice(),
+    extraIntents: [other.logicalID: PersistedAppAudioIntent(appID: other.logicalID, desiredVolume: 0.5, isMuted: true)],
+    extraPresets: [other.logicalID: AppVolumeSettings(desiredVolume: 0.5, isMuted: false, volumeBoost: 1)]
+  )
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  store.commitDesiredVolume(0.3, for: try #require(store.session.apps.first { $0.logicalID == other.logicalID }))
+  await settleSolo(store)
+  #expect(fixture.presetsStore.value.getVolumeSettings(for: other.logicalID, deviceID: transactionTestDevice().id)?.isMuted == false)
+
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store).isEmpty, "ending solo must not leave the app silent")
+}
+
+@MainActor
+@Test func soloEndsWhenARefreshFindsTheAppBeingHeardHasGone() async throws {
+  let target = soloApp("target")
+  let other = soloApp("other")
+  let fixture = makeTransactionFixture(apps: [target, other], device: transactionTestDevice())
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  var withoutTarget = await fixture.backend.currentSnapshot()
+  withoutTarget.apps.removeAll { $0.logicalID == target.logicalID }
+  await fixture.backend.setRefreshSnapshot(withoutTarget)
+  await store.performSilentSessionRefresh()
+  await settleSolo(store)
+
+  #expect(store.soloAppID == nil)
+  #expect(muted(store).isEmpty)
+}
+
+@MainActor
+@Test func movingSoloToAMediaAppDuringACallLetsThatAppBeHeard() async throws {
+  let call = soloApp("call", category: .conferencing)
+  let media = soloApp("media")
+  let fixture = makeTransactionFixture(apps: [call, media], device: transactionTestDevice())
+  let store = fixture.store
+
+  store.toggleSolo(for: call)
+  await settleSolo(store)
+  await store.applyAutomaticConferencingTransition(isConferencingActive: true, sparing: [call.logicalID])
+  #expect(muted(store) == ["media"])
+
+  store.toggleSolo(for: try #require(store.session.apps.first { $0.logicalID == media.logicalID }))
+  await settleSolo(store)
+  #expect(store.soloAppID == media.logicalID)
+  #expect(!muted(store).contains("media"), "the app the user chose to hear must play")
+}
+
+@MainActor
+@Test func soloLeavesAppsWaveLinkMixesAlone() async throws {
+  let target = transactionTestApp(id: "solo.target", desiredVolume: 0.8)
+  let shared = transactionTestApp(id: "solo.wavelink", desiredVolume: 0.7)
+  let snapshot = transactionSnapshot(apps: [target, shared], device: transactionTestDevice())
+  let waveLink = RecordingWaveLinkPeer()
+  let backend = WorkspaceAudioControlBackend(
+    testingSnapshot: snapshot,
+    verifiedRouterConflictProvider: { app in
+      guard app.logicalID == shared.logicalID else { return nil }
+      return VerifiedRouterConflict(
+        routerName: "Elgato Wave Link",
+        kind: .unattributableTapFallback,
+        detail: "Wave Link owns active Core Audio output.",
+        supportsBridgeControl: true
+      )
+    },
+    waveLinkController: waveLink
+  )
+  let preferencesStore = TransactionPreferencesStore()
+  preferencesStore.value.hasCompletedPrivacySetup = true
+  preferencesStore.value.appAudioIntentMigrationVersion = 1
+  let sessionStore = TransactionSessionStore()
+  sessionStore.value = snapshot
+  let store = AppStore(
+    backend: backend,
+    preferencesStore: preferencesStore,
+    profileStore: TransactionProfilesStore(),
+    sessionStore: sessionStore,
+    loginItemService: TransactionLoginItemService(),
+    deviceVolumePresetsStore: TransactionDevicePresetsStore(),
+    initialStartupState: .running
+  )
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  _ = await store.shutdown()
+
+  #expect(await waveLink.requests.isEmpty, "Waves cannot undo a Wave Link change if it quits mid-solo")
+}
+
 // MARK: - Connecting
 
 @MainActor
@@ -374,6 +536,30 @@ import WavesAudioCore
 }
 
 // MARK: - Helpers
+
+private actor RecordingWaveLinkPeer: WaveLinkControlling {
+  private(set) var requests: [(bundleIdentifier: String, isMuted: Bool, allowsChannelRelocation: Bool)] = []
+
+  func apply(bundleIdentifier: String, volume: Float, isMuted: Bool) throws -> WaveLinkControlConfirmation {
+    try apply(bundleIdentifier: bundleIdentifier, volume: volume, isMuted: isMuted, allowsChannelRelocation: true)
+  }
+
+  func apply(
+    bundleIdentifier: String,
+    volume: Float,
+    isMuted: Bool,
+    allowsChannelRelocation: Bool
+  ) throws -> WaveLinkControlConfirmation {
+    requests.append((bundleIdentifier, isMuted, allowsChannelRelocation))
+    return WaveLinkControlConfirmation(
+      channelID: "dedicated",
+      channelName: "Dedicated",
+      appliedVolume: volume,
+      isMuted: isMuted,
+      relocated: allowsChannelRelocation
+    )
+  }
+}
 
 private func soloApp(
   _ id: String,

@@ -318,7 +318,9 @@ extension AppStore {
 
     let persistenceResult: AcceptedIntentPersistenceResult
     if backendResult.outcome == .applied || backendResult.outcome == .noChange {
-      if releasesAutomaticMuteOnAcceptance {
+      // A call or solo mute ends when the user's own mute takes over, or once
+      // the app is confirmed audible again.
+      if releasesAutomaticMuteOnAcceptance || backendResult.resultingApp?.isMuted == false {
         appIntentCoordinator.releaseAutomaticMute(for: appID)
       }
       appIntentCoordinator.recordConfirmedEqualizer(intent.equalizerSettings, for: appID)
@@ -470,13 +472,12 @@ extension AppStore {
 
     let appID = intent.appID
     let acceptedApp = result.resultingApp
-    // An automatic call mute is session-only. A change that did not touch mute
-    // (a boost or volume change during a call) keeps the mute the user saved.
-    // An explicit mute change has already released the automatic one.
+    // A call or solo mute is session-only, and Waves makes one only on an app
+    // that was not muted, so while it holds the user's own mute is off. An
+    // explicit mute change has already released it.
     let durableMute =
-      appIntentCoordinator.ownsAutomaticMute(for: appID)
-      ? (preferences.appAudioIntents[appID]?.isMuted ?? false)
-      : (acceptedApp?.isMuted ?? intent.isMuted)
+      !appIntentCoordinator.ownsAutomaticMute(for: appID)
+      && (acceptedApp?.isMuted ?? intent.isMuted)
     let durableIntent = PersistedAppAudioIntent(
       appID: appID,
       desiredVolume: acceptedApp?.desiredVolume ?? intent.desiredVolume,
@@ -486,6 +487,17 @@ extension AppStore {
       targetDeviceUID: acceptedApp?.targetDeviceUID ?? intent.targetDeviceUID
     )
     appIntentCoordinator.claimDurableMutation(for: appID, generation: intent.generation)
+    // Claimed now, before the settings write, so a "Forget Saved Level" made
+    // while this edit waits wins over it.
+    let presetKey = deviceIDAtSubmission.map { Self.devicePresetMutationKey(deviceID: $0, appID: appID) }
+    if updateDevicePreset, let presetKey {
+      appIntentCoordinator.claimDevicePresetMutation(key: presetKey, generation: intent.generation)
+    }
+    defer {
+      if let presetKey {
+        appIntentCoordinator.releaseDevicePresetMutation(key: presetKey, generation: intent.generation)
+      }
+    }
     preferences.appAudioIntents[appID] = durableIntent
     preferences.appEqualizerSettings[appID] = durableIntent.equalizerSettings
     do {
@@ -515,16 +527,13 @@ extension AppStore {
 
     guard updateDevicePreset,
       preferences.enablePerDeviceVolumePresets,
-      let deviceID = deviceIDAtSubmission
+      let deviceID = deviceIDAtSubmission,
+      let mutationKey = presetKey,
+      appIntentCoordinator.ownsDevicePresetMutation(key: mutationKey, generation: intent.generation)
     else {
       return .saved
     }
 
-    let mutationKey = "\(deviceID)\u{0}\(appID)"
-    appIntentCoordinator.claimDevicePresetMutation(
-      key: mutationKey,
-      generation: intent.generation
-    )
     deviceVolumePresets.saveVolumeSettings(
       for: appID,
       deviceID: deviceID,
@@ -556,24 +565,15 @@ extension AppStore {
             deviceVolumePresets.deviceVolumes.removeValue(forKey: deviceID)
           }
         }
-        appIntentCoordinator.releaseDevicePresetMutation(
-          key: mutationKey,
-          generation: intent.generation
-        )
       }
       reportPersistenceFailure(store: .deviceVolumePresets, error: error, showWarning: false)
       return .devicePresetFailed(error.localizedDescription)
     }
-    if appIntentCoordinator.ownsDevicePresetMutation(
-      key: mutationKey,
-      generation: intent.generation
-    ) {
-      appIntentCoordinator.releaseDevicePresetMutation(
-        key: mutationKey,
-        generation: intent.generation
-      )
-    }
     return .saved
+  }
+
+  static func devicePresetMutationKey(deviceID: String, appID: String) -> String {
+    "\(deviceID)\u{0}\(appID)"
   }
 
   private func presentAppIntentFeedback(
@@ -681,7 +681,9 @@ extension AppStore {
     let clamped = max(0, min(1, finiteValue))
     let startsGesture = appIntentCoordinator.pendingVolume(for: appID) == nil
     if startsGesture {
-      volumeGestureOrigins[appID] = session.apps.first(matchingAppKey: appID)?.desiredVolume
+      volumeGestureOrigins[appID] = session.apps.first(matchingAppKey: appID).map {
+        VolumeUndo(volume: $0.desiredVolume, outputUID: $0.targetDeviceUID ?? currentDeviceID)
+      }
       heldMenuBarAppList = menuBarAppList
     }
     appIntentCoordinator.setPendingVolume(clamped, for: appID)
@@ -803,9 +805,13 @@ extension AppStore {
       ?? current.desiredVolume
     let finiteTarget = rawTarget.isFinite ? rawTarget : 1.0
     let target = max(0, min(1, finiteTarget))
-    let before = origin ?? current.desiredVolume
-    if reason == .userEdit, abs(before - target) >= Self.volumeUndoTolerance {
-      volumeUndo[appID] = VolumeUndo(volume: before, outputUID: current.targetDeviceUID ?? currentDeviceID)
+    let output = current.targetDeviceUID ?? currentDeviceID
+    let before = origin ?? VolumeUndo(volume: current.desiredVolume, outputUID: output)
+    // A gesture that began on another output has nothing to undo on this one.
+    if reason == .userEdit, before.outputUID == output,
+      abs(before.volume - target) >= Self.volumeUndoTolerance
+    {
+      volumeUndo[appID] = before
     }
     return startAppIntentTransaction(
       forAppID: appID,
@@ -824,6 +830,9 @@ extension AppStore {
   func cleanupStaleEntries() {
     let currentAppIDs = Set(session.apps.map(\.logicalID))
     appIntentCoordinator.retainAppState(in: currentAppIDs)
+    if let soloAppID = solo?.appID, !currentAppIDs.contains(soloAppID) {
+      endSolo()
+    }
   }
 
   @discardableResult
