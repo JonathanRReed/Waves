@@ -86,12 +86,16 @@ struct AdaptiveGainTag: View {
     .font(.caption2.monospacedDigit().weight(.medium))
     .foregroundStyle(.secondary)
     .lineLimit(1)
-    .padding(.horizontal, 6)
-    .padding(.vertical, 2)
-    .background(Color.secondary.opacity(contrast == .increased ? 0.24 : 0.12), in: Capsule())
+    // The same shape as the row's other tags, in grey because it is live.
+    .padding(.horizontal, 5)
+    .padding(.vertical, 1)
+    .background(
+      Color.secondary.opacity(contrast == .increased ? 0.24 : 0.12),
+      in: RoundedRectangle(cornerRadius: 4)
+    )
     .overlay {
       if contrast == .increased {
-        Capsule().strokeBorder(Color.secondary, lineWidth: 1)
+        RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary, lineWidth: 1)
       }
     }
     .fixedSize()

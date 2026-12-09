@@ -48,29 +48,34 @@ struct MenuBarAppRow: View {
   @FocusState private var isMoreFocused: Bool
 
   var body: some View {
-    HStack(spacing: MenuBarLayout.columnSpacing) {
-      AppIconView(app: app, size: MenuBarLayout.iconSize)
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: MenuBarLayout.columnSpacing) {
+        AppIconView(app: app, size: MenuBarLayout.iconSize)
 
-      VStack(alignment: .leading, spacing: 4) {
-        nameLine
-        if let blockedReason {
-          sentence(blockedReason)
-          if MixerRouteControlPolicy(app: app).offersRecovery {
-            RouteRecoveryButton(app: app, compact: false)
-              .font(.system(size: 11))
+        VStack(alignment: .leading, spacing: 4) {
+          nameLine
+          if let blockedReason {
+            sentence(blockedReason)
+            if MixerRouteControlPolicy(app: app).offersRecovery {
+              RouteRecoveryButton(app: app, compact: false)
+                .font(.system(size: 11))
+            }
+          } else {
+            AppVolumeSlider(app: app, semantics: semantics(for: .volume))
           }
+        }
+
+        if blockedReason == nil {
+          muteButton
         } else {
-          AppVolumeSlider(app: app, semantics: semantics(for: .volume))
-          if app.routingState == .error, let notes = app.notes {
-            sentence(notes)
-          }
+          Color.clear.frame(width: MenuBarLayout.muteWidth, height: 1)
         }
       }
 
-      if blockedReason == nil {
-        muteButton
-      } else {
-        Color.clear.frame(width: MenuBarLayout.muteWidth, height: 1)
+      // Under the row, so the icon and mute stay level with the slider.
+      if blockedReason == nil, app.routingState == .error, let notes = app.notes {
+        sentence(notes)
+          .padding(.leading, MenuBarLayout.iconSize + MenuBarLayout.columnSpacing)
       }
     }
     .padding(.vertical, 7)
@@ -96,6 +101,7 @@ struct MenuBarAppRow: View {
         .lineLimit(1)
         .foregroundStyle(isPlaying || contrast == .increased ? .primary : .secondary)
         .help(app.displayName)
+        .layoutPriority(1)
 
       if isPlaying {
         Circle()
@@ -105,10 +111,19 @@ struct MenuBarAppRow: View {
           .accessibilityLabel("Playing")
       }
 
-      tags
-      status
-
-      Spacer(minLength: 0)
+      // A row can have more to say than the panel is wide. Tags give way and
+      // the status shortens, so the name stays and the panel keeps its width.
+      HStack(spacing: 0) {
+        ViewThatFits(in: .horizontal) {
+          tags(showsGain: true, showsSound: true)
+          tags(showsGain: false, showsSound: true)
+          tags(showsGain: false, showsSound: false)
+          Color.clear.frame(width: 0, height: 0)
+        }
+        status
+          .layoutPriority(1)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
 
       HStack(spacing: 0) {
         moreMenu
@@ -130,21 +145,28 @@ struct MenuBarAppRow: View {
   }
 
   /// Only what differs from normal.
-  @ViewBuilder
-  private var tags: some View {
-    if app.volumeBoost > 1 {
-      tag(Text("\(Int(app.volumeBoost))x"), help: "Boost is \(Int(app.volumeBoost))x")
+  private func tags(showsGain: Bool, showsSound: Bool) -> some View {
+    HStack(spacing: 0) {
+      // Spacing as padding, so no tags take no room before the status.
+      Group {
+        if showsSound, app.volumeBoost > 1 {
+          tag(Text("\(Int(app.volumeBoost))x"), help: "Boost is \(Int(app.volumeBoost))x")
+        }
+        if showsSound, store.equalizerSettings(for: app).isEnabled {
+          tag(Text("EQ"), help: "Equalizer is on")
+        }
+        if app.targetDeviceUID != nil {
+          let device = store.targetDevice(for: app)
+          tag(
+            Text(Image(systemName: device?.menuBarSymbolName ?? "hifispeaker")),
+            help: "Plays on \(device?.name ?? "another output")")
+        }
+        if showsGain {
+          AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
+        }
+      }
+      .padding(.trailing, 5)
     }
-    if store.equalizerSettings(for: app).isEnabled {
-      tag(Text("EQ"), help: "Equalizer is on")
-    }
-    if app.targetDeviceUID != nil {
-      let device = store.targetDevice(for: app)
-      tag(
-        Text(Image(systemName: device?.menuBarSymbolName ?? "hifispeaker")),
-        help: "Plays on \(device?.name ?? "another output")")
-    }
-    AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
   }
 
   private func tag(_ text: Text, help: String) -> some View {
@@ -169,16 +191,20 @@ struct MenuBarAppRow: View {
           ProgressView().controlSize(.mini)
           Text("Connecting").foregroundStyle(.secondary)
         }
+        .fixedSize()
       case .muted(let reason):
-        Text(reason).foregroundStyle(mutedTextColor)
+        ViewThatFits(in: .horizontal) {
+          Text(reason)
+          Text("Muted").fixedSize().help(reason).accessibilityLabel(reason)
+        }
+        .foregroundStyle(mutedTextColor)
       case .solo:
         statusButton("End solo", help: "Unmute the apps solo muted") { store.endSolo() }
+          .fixedSize()
       case .backTo(let volume):
-        statusButton(
-          "Back to \(percent(volume))%", systemImage: "arrow.uturn.backward",
-          help: "Undo the last volume change"
-        ) {
-          store.undoVolumeChange(for: app)
+        ViewThatFits(in: .horizontal) {
+          undoButton("Back to \(percent(volume))%", volume: volume)
+          undoButton("\(percent(volume))%", volume: volume).fixedSize()
         }
       case .played(let date):
         PlayedAgoText(since: date)
@@ -188,11 +214,21 @@ struct MenuBarAppRow: View {
     }
     .font(.system(size: 11))
     .lineLimit(1)
-    .fixedSize()
+  }
+
+  private func undoButton(_ title: String, volume: Float) -> some View {
+    statusButton(
+      title, systemImage: "arrow.uturn.backward",
+      spokenTitle: "Back to \(percent(volume))%",
+      help: "Undo the last volume change"
+    ) {
+      store.undoVolumeChange(for: app)
+    }
   }
 
   private func statusButton(
-    _ title: String, systemImage: String? = nil, help: String, action: @escaping () -> Void
+    _ title: String, systemImage: String? = nil, spokenTitle: String? = nil, help: String,
+    action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       HStack(spacing: 3) {
@@ -207,7 +243,7 @@ struct MenuBarAppRow: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel("\(title) for \(app.displayName)")
+    .accessibilityLabel("\(spokenTitle ?? title) for \(app.displayName)")
     .help(help)
   }
 
@@ -326,7 +362,13 @@ private struct PlayedAgoText: View {
   var body: some View {
     TimelineView(.periodic(from: since, by: 1)) { context in
       if let text = MenuBarRowStatus.playedText(secondsAgo: context.date.timeIntervalSince(since)) {
-        Text(text).foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+          Text(text)
+          Text(text.replacingOccurrences(of: "Played ", with: ""))
+            .fixedSize()
+            .accessibilityLabel(text)
+        }
+        .foregroundStyle(.secondary)
       }
     }
   }

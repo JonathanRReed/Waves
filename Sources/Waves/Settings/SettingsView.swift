@@ -60,8 +60,10 @@ struct SettingsView: View {
 
       Divider()
 
+      // The mixer's flat surface. Only the sidebar lets the desktop through.
       paneContent
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Color(nsColor: .textBackgroundColor))
     }
     .tint(theme.accent)
     .background(WavesBackground())
@@ -107,7 +109,6 @@ struct SettingsView: View {
 /// A native `List(selection:)`, so arrow keys, VoiceOver and focus work as they
 /// do anywhere else.
 struct SettingsSidebar: View {
-  @Environment(\.wavesTheme) private var theme
   @Binding var selection: SettingsPane
 
   var body: some View {
@@ -116,25 +117,13 @@ struct SettingsSidebar: View {
         Label {
           Text(pane.title)
         } icon: {
-          Image(systemName: pane.symbol)
-            .foregroundStyle(theme.accent)
+          SidebarIcon(systemImage: pane.symbol)
         }
         .tag(pane)
       }
     }
     .listStyle(.sidebar)
     .scrollContentBackground(.hidden)
-    .focusable()
-    .onKeyPress(.downArrow) { moveSelection(by: 1) }
-    .onKeyPress(.upArrow) { moveSelection(by: -1) }
-  }
-
-  private func moveSelection(by offset: Int) -> KeyPress.Result {
-    guard let index = SettingsPane.allCases.firstIndex(of: selection) else { return .ignored }
-    let nextIndex = min(max(index + offset, SettingsPane.allCases.startIndex), SettingsPane.allCases.index(before: SettingsPane.allCases.endIndex))
-    guard nextIndex != index else { return .ignored }
-    selection = SettingsPane.allCases[nextIndex]
-    return .handled
   }
 }
 

@@ -596,27 +596,58 @@ private struct RowDetailLine: View {
   @Environment(\.wavesTheme) private var theme
   let app: AudioApp
 
+  private enum OutputStyle { case name, symbol, hidden }
+
   var body: some View {
-    HStack(spacing: 5) {
-      status
-      if app.targetDeviceUID != nil {
-        let output = store.targetDevice(for: app)?.name ?? "Custom output"
-        RowTag(output).help("Plays to \(output)")
-      }
-      if app.routeHealthContext == .waveLinkBridge {
-        RowTag("Wave Link")
-          .help(RouteHealthPresentation(app: app).help)
-      }
-      if store.equalizerSettings(for: app).isEnabled {
-        RowTag("EQ").fixedSize()
-      }
-      if app.volumeBoost > 1 {
-        RowTag("\(Int(app.volumeBoost))×").fixedSize()
+    HStack(spacing: 0) {
+      // The column is fixed and a row can have more to say than fits in it:
+      // the output's name shrinks to its symbol first, then tags give way.
+      ViewThatFits(in: .horizontal) {
+        line(output: .name, showsSound: true)
+        line(output: .symbol, showsSound: true)
+        line(output: .symbol, showsSound: false)
+        line(output: .hidden, showsSound: false)
       }
       AdaptiveGainTag(appID: app.logicalID, appName: app.displayName)
     }
     .font(.subheadline)
     .lineLimit(1)
+  }
+
+  private func line(output: OutputStyle, showsSound: Bool) -> some View {
+    HStack(spacing: 0) {
+      // Spacing as padding, so an empty line takes no room before the gain tag.
+      Group {
+        status
+        if app.targetDeviceUID != nil, output != .hidden {
+          outputTag(style: output)
+        }
+        if app.routeHealthContext == .waveLinkBridge, output != .hidden {
+          RowTag("Wave Link")
+            .help(RouteHealthPresentation(app: app).help)
+        }
+        if showsSound, store.equalizerSettings(for: app).isEnabled {
+          RowTag("EQ").fixedSize()
+        }
+        if showsSound, app.volumeBoost > 1 {
+          RowTag("\(Int(app.volumeBoost))×").fixedSize()
+        }
+      }
+      .padding(.trailing, 5)
+    }
+  }
+
+  private func outputTag(style: OutputStyle) -> some View {
+    let device = store.targetDevice(for: app)
+    let name = device?.name ?? "Custom output"
+    let tag =
+      style == .name
+      ? RowTag(name) : RowTag(symbol: device?.menuBarSymbolName ?? "hifispeaker")
+    return
+      tag
+      .help("Plays to \(name)")
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel("Plays to \(name)")
   }
 
   @ViewBuilder
@@ -690,12 +721,14 @@ private struct RowDetailLine: View {
 private struct RowTag: View {
   @Environment(\.wavesTheme) private var theme
   @Environment(\.colorSchemeContrast) private var contrast
-  let text: String
+  let text: Text
 
-  init(_ text: String) { self.text = text }
+  init(_ text: String) { self.text = Text(text) }
+
+  init(symbol: String) { text = Text(Image(systemName: symbol)) }
 
   var body: some View {
-    Text(text)
+    text
       .font(.caption2.weight(.medium))
       .foregroundStyle(theme.accent)
       .lineLimit(1)

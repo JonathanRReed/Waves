@@ -57,6 +57,8 @@ struct MixerSettingsView: View {
 
   private var calls: some View {
     let isOn = store.preferences.autoPauseMusicForConferencing
+    let canChooseDetection = store.isAudioRunning && isOn
+
     return SettingsSection(
       title: "Calls",
       note: "Waves never listens to the microphone. It only asks macOS which apps are using it."
@@ -83,7 +85,9 @@ struct MixerSettingsView: View {
         ForEach(CallDetectionMode.allCases) { mode in
           VStack(alignment: .leading, spacing: 2) {
             Text(mode.displayName)
+            // The radio button dims its title when disabled, but not this.
             SettingsNote(callModeNote(mode))
+              .opacity(canChooseDetection ? 1 : 0.65)
           }
           .padding(.bottom, 6)
           .tag(mode)
@@ -91,7 +95,7 @@ struct MixerSettingsView: View {
       }
       .pickerStyle(.radioGroup)
       .labelsHidden()
-      .disabled(!store.isAudioRunning || !isOn)
+      .disabled(!canChooseDetection)
       .settingsRow()
 
       if isOn, store.preferences.callDetectionMode == .microphoneInUse {
