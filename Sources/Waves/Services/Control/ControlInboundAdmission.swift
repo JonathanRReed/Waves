@@ -38,6 +38,8 @@ private struct ControlAdmissionTokenBucket {
 /// rate-rejected frames share one small abuse budget, so invalid JSON cannot
 /// bypass admission by failing before a decoded request exists.
 struct ControlInboundAdmission {
+  static let frameBurst = 60
+  static let frameRefillPerSecond = 30.0
   static let byteBurst = 256 * 1024
   static let byteRefillPerSecond = 128 * 1024.0
   static let maximumAbuseStrikes = 3
@@ -49,8 +51,8 @@ struct ControlInboundAdmission {
 
   init(now: TimeInterval) {
     self.init(
-      frameBurst: ControlRateLimiter.burst,
-      frameRefillPerSecond: ControlRateLimiter.refillPerSecond,
+      frameBurst: Self.frameBurst,
+      frameRefillPerSecond: Self.frameRefillPerSecond,
       byteBurst: Self.byteBurst,
       byteRefillPerSecond: Self.byteRefillPerSecond,
       maximumAbuseStrikes: Self.maximumAbuseStrikes,

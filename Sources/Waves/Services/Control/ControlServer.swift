@@ -63,7 +63,7 @@ final class ControlServer {
   // Sendable, so requiring main-actor isolation here would trap at runtime.
   private nonisolated let logger = Logger(subsystem: "com.jonathanreed.Waves", category: "Control")
   private let url: URL
-  private let requestHandler: ControlRequestHandler
+  private let prepareRequest: ControlRequestPreparation
   private let timeouts: ControlConnectionTimeouts
   private let filesystemHooks: ControlServerFilesystemHooks
   private let onConnectionCountChange: @MainActor @Sendable (Int) -> Void
@@ -91,10 +91,13 @@ final class ControlServer {
     onConnectionCountChange: @escaping @MainActor @Sendable (Int) -> Void = { _ in }
   ) {
     self.url = url
-    self.requestHandler =
-      requestHandler ?? { request, session in
-        await handler.handle(request, session: session)
+    if let requestHandler {
+      prepareRequest = { request, session in
+        .deferred { await requestHandler(request, session) }
       }
+    } else {
+      prepareRequest = handler.prepare
+    }
     self.timeouts = timeouts
     self.filesystemHooks = filesystemHooks
     self.onConnectionCountChange = onConnectionCountChange
@@ -553,8 +556,7 @@ final class ControlServer {
     return readinessEvents & Int16(POLLOUT) != 0 && socketError == 0
   }
 
-  /// Runs on `ioQueue`. Drains the accept backlog, rejecting anything that
-  /// fails the uid check before it becomes a connection at all.
+  /// Verify the peer UID before adopting a connection.
   private nonisolated static func acceptPendingFileDescriptors(
     listener: Int32,
     remainingCapacity: Int,
@@ -621,7 +623,7 @@ final class ControlServer {
       let connection = ControlConnection(
         fd: clientFD,
         peerProcessID: peerProcessID,
-        requestHandler: requestHandler,
+        prepareRequest: prepareRequest,
         timeouts: timeouts,
         canSubscribe: { [weak self] in
           guard let self else { return false }

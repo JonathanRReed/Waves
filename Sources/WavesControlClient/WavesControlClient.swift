@@ -6,8 +6,7 @@ public enum WavesControlProtocol {
   /// Maximum request payload before the newline.
   public static let maximumLineBytes = 64 * 1024
   public static let ioTimeoutSeconds: TimeInterval = 5
-  /// `apply-profile` and `refresh` reply only once Waves has finished, which
-  /// can take several seconds when apps need new routes.
+  /// Profile, refresh and confirmed route requests can take several seconds.
   public static let longCommandTimeoutSeconds: TimeInterval = 25
   /// What every protocol-1 server accepts. A `hello` reply without a
   /// `commands` list comes from a Waves older than 1.8.0, which accepts only these.
@@ -20,8 +19,10 @@ public enum WavesControlProtocol {
 /// What a connected Waves accepts, read from its `hello` reply.
 public struct WavesControlCapabilities: Equatable, Sendable {
   public let commands: Set<String>
+  public let confirmsVolumeAndMute: Bool
 
   public init(hello: [String: WavesControlJSONValue]) {
+    confirmsVolumeAndMute = hello["confirmVolumeAndMute"]?.boolValue == true
     if let advertised = hello["commands"]?.arrayValue?.compactMap(\.stringValue) {
       commands = Set(advertised)
     } else {
@@ -199,7 +200,16 @@ public enum WavesCTLCommand: Equatable, Sendable {
   public var ioTimeoutSeconds: TimeInterval {
     switch self {
     case .profile, .refresh: WavesControlProtocol.longCommandTimeoutSeconds
+    case .raw(let request) where request["confirm"]?.boolValue == true:
+      WavesControlProtocol.longCommandTimeoutSeconds
     default: WavesControlProtocol.ioTimeoutSeconds
+    }
+  }
+
+  public var supportsConfirmation: Bool {
+    switch self {
+    case .volume, .nudge, .mute, .toggle: true
+    default: false
     }
   }
 
@@ -292,7 +302,9 @@ public enum WavesCTLTerminalText {
 
 public enum WavesCTLUsage {
   public static let text = """
-    usage: wavesctl <command> [options]
+    usage: wavesctl [--confirm] <command> [options]
+
+    Use --confirm with volume, nudge, mute, unmute or toggle to wait for the route.
 
     Commands:
       apps                       List the apps Waves knows about

@@ -123,8 +123,18 @@ The reply carries the resulting volume. A missing volume or delta is
 ```
 
 The volume and mute commands reply as soon as Waves accepts the change, the same
-moment the mixer's own controls update. Watch `app-changed` pushes to see the
-route's confirmed state.
+moment the mixer's own controls update.
+
+Add `"confirm":true` to a volume or mute request if you need to wait for its
+route result. A successful reply then carries the confirmed value. If the route
+refuses the change or a newer edit supersedes it, Waves replies with an error.
+Check that `hello` includes `"confirmVolumeAndMute":true` before relying on this
+option. In the CLI, use `wavesctl --confirm volume <app-id> <0..1>` or the same
+flag with `nudge`, `mute`, `unmute` or `toggle`. The flag allows 25 seconds for
+the reply.
+
+`wavesctl raw` prints the reply and exits zero even when it contains `ok:false`.
+Scripts using `raw` can check `ok` or `error` in the JSON.
 
 ### `set-boost` (Waves 1.8.0)
 

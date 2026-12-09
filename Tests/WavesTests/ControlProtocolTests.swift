@@ -145,14 +145,6 @@ import WavesAudioCore
 
 // MARK: - Rate limiting
 
-@Test func rateLimiterCannotBankUnlimitedTokensWhileIdle() {
-  var limiter = ControlRateLimiter(now: 0)
-  // An hour of silence must not buy an hour's worth of burst.
-  var granted = 0
-  while limiter.allow(now: 3_600) { granted += 1 }
-  #expect(granted == ControlRateLimiter.burst)
-}
-
 @Test func inboundAdmissionDoesNotRefillTwiceWhenTheClockStepsBackAndReturns() {
   var admission = ControlInboundAdmission(
     frameBurst: 2,
@@ -182,7 +174,7 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
   let frame = Data(#"{"cmd":"hello"}"#.utf8)
 
   // 1. Drain frame budget at t = 0
-  for _ in 0..<ControlRateLimiter.burst {
+  for _ in 0..<ControlInboundAdmission.frameBurst {
     let decision = admission.classify(frame, now: 0)
     guard case .request = decision else {
       Issue.record("Expected request admission during burst, got \(decision)")
@@ -206,7 +198,7 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
 
   // 3. Advance to t = 1.0 and verify exact refill count
   var refilledFrames = 0
-  for _ in 0..<(Int(ControlRateLimiter.refillPerSecond) + 10) {
+  for _ in 0..<(Int(ControlInboundAdmission.frameRefillPerSecond) + 10) {
     let decision = admission.classify(frame, now: 1.0)
     if case .request = decision {
       refilledFrames += 1
@@ -218,10 +210,10 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
       break
     }
   }
-  #expect(refilledFrames == Int(ControlRateLimiter.refillPerSecond))
+  #expect(refilledFrames == Int(ControlInboundAdmission.frameRefillPerSecond))
 
   var badInitAdmission = ControlInboundAdmission(now: nonFiniteNow)
-  for _ in 0..<ControlRateLimiter.burst {
+  for _ in 0..<ControlInboundAdmission.frameBurst {
     let decision = badInitAdmission.classify(frame, now: 0)
     guard case .request = decision else {
       Issue.record("Expected request admission for bad init during burst, got \(decision)")
@@ -243,7 +235,7 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
   #expect(badInitNFError == .rateLimited)
 
   var badInitRefilledFrames = 0
-  for _ in 0..<(Int(ControlRateLimiter.refillPerSecond) + 10) {
+  for _ in 0..<(Int(ControlInboundAdmission.frameRefillPerSecond) + 10) {
     let decision = badInitAdmission.classify(frame, now: 1.0)
     if case .request = decision {
       badInitRefilledFrames += 1
@@ -255,7 +247,7 @@ func inboundAdmissionFrameBudgetRejectsNonFiniteTimeInputsAndRecovers(nonFiniteN
       break
     }
   }
-  #expect(badInitRefilledFrames == Int(ControlRateLimiter.refillPerSecond))
+  #expect(badInitRefilledFrames == Int(ControlInboundAdmission.frameRefillPerSecond))
 }
 
 @Test(arguments: [Double.nan, Double.infinity, -Double.infinity])

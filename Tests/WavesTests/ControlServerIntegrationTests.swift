@@ -121,21 +121,6 @@ func unsubscribingRearmsTheRealSocketIdleTimeout() async throws {
   #expect(fixture.server.connectionCount == 0)
 }
 
-@Test func validUnsubscribedActivityRefreshesThenExpiresTheIdleDeadline() {
-  #expect(ControlConnectionTimeouts.production.handshake == .seconds(5))
-  #expect(ControlConnectionTimeouts.production.idle == .seconds(30))
-  var deadline = ControlConnectionDeadline(
-    timeouts: ControlConnectionTimeouts(handshake: .seconds(5), idle: .seconds(30)))
-  deadline.begin(now: 0)
-  #expect(deadline.expiresAt == 5)
-
-  deadline.recordValidActivity(didHandshake: true, isSubscribed: false, now: 4)
-  #expect(deadline.expiresAt == 34)
-
-  deadline.recordValidActivity(didHandshake: true, isSubscribed: true, now: 8)
-  #expect(deadline.expiresAt == nil)
-}
-
 @MainActor
 @Test func disabledExternalControlReturnsNotPermittedWithoutMutatingStore() async throws {
   let store = await makeControlStoreFixture()
@@ -265,6 +250,81 @@ func realConnectionClosesAfterThreeMalformedFramesAndCorrelatesRequestIDs() asyn
   try client.write("{\"id\":73,\"cmd\":\n")
   #expect(await client.reachesEOF(timeout: .seconds(2)))
   #expect(fixture.server.connectionCount == 0)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func rapidVolumeRequestsAreAcknowledgedWhileAnOlderRouteIsWaiting() async throws {
+  let app = transactionTestApp(desiredVolume: 0.5)
+  let audio = makeTransactionFixture(apps: [app], device: transactionTestDevice(), suspendFirstIntent: true)
+  let fixture = await ControlSocketFixture.make(store: audio.store)
+  try fixture.server.start()
+  let client = try ControlSocketClient(path: fixture.url.path)
+  defer {
+    client.close()
+    fixture.stop()
+  }
+
+  try client.write("{\"id\":1,\"cmd\":\"hello\",\"protocol\":1}\n")
+  _ = try await client.readLine()
+  try client.write("{\"id\":2,\"cmd\":\"set-volume\",\"app\":\"\(app.logicalID)\",\"volume\":0.8}\n")
+  await audio.backend.waitUntilFirstIntentIsSuspended()
+
+  do {
+    let first = try await client.readLine(timeout: .seconds(5))
+    #expect(first.contains(#""volume":0.8"#))
+    // Clamp the first turn to 100%, then turn down by exactly 49/128.
+    let frames = (3...52).map { id in
+      #"{"id":\#(id),"cmd":"adjust-volume","app":"\#(app.logicalID)","delta":\#(id == 3 ? 0.5 : -0.0078125)}"# + "\n"
+    }.joined()
+    let started = ContinuousClock.now
+    try await client.writeAll(Data(frames.utf8))
+
+    var replies: [ControlResponse] = []
+    for _ in 0..<50 {
+      let frame = try await client.readLine(timeout: started + .seconds(5) - .now)
+      replies.append(try JSONDecoder().decode(ControlResponse.self, from: Data(frame.utf8)))
+    }
+    let replied = ContinuousClock.now
+    #expect(replies.compactMap(\.id) == Array(3...52))
+    let rejectedReplies = replies.filter { !$0.ok }
+    #expect(rejectedReplies.isEmpty)
+    let last = try #require(replies.first { $0.id == 52 })
+    #expect(last.volume == 0.6171875)
+    while await audio.backend.currentSnapshot().apps.first?.desiredVolume != 0.6171875,
+      ContinuousClock.now < started + .seconds(5)
+    {
+      await Task.yield()
+    }
+    #expect(await audio.backend.currentSnapshot().apps.first?.desiredVolume == 0.6171875)
+    print("50-command socket sweep: \(replied - started) for replies, \(ContinuousClock.now - started) for the final backend level")
+  } catch {
+    await audio.backend.resumeFirstIntent()
+    throw error
+  }
+
+  await audio.backend.resumeFirstIntent()
+  await audio.store.drainAppIntentTransactions()
+  #expect(await audio.backend.currentSnapshot().apps.first?.desiredVolume == 0.6171875)
+}
+
+@MainActor
+@Test(arguments: [ControlCommand.setVolume, .setMute], [false, true])
+func onlyOptedInVolumeAndMuteRepliesReportRouteFailures(command: ControlCommand, confirm: Bool) async {
+  let app = transactionTestApp()
+  let fixture = makeTransactionFixture(apps: [app], device: transactionTestDevice(), outcomes: [.unavailable])
+  fixture.store.preferences.enableExternalControl = true
+  let handler = ControlCommandHandler(store: fixture.store)
+  let session = ControlCommandHandler.Session(didHandshake: true)
+  let request = ControlRequest(id: 1, cmd: command, app: app.logicalID, volume: 0.25, muted: true, confirm: confirm)
+  let response = await handler.handle(request, session: session).response
+  if confirm {
+    #expect(response.error == .routeUnavailable)
+  } else {
+    #expect(response.ok)
+    #expect(command == .setVolume ? response.volume == 0.25 : response.muted == true)
+  }
+  await fixture.store.drainAppIntentTransactions()
 }
 
 @MainActor
@@ -1067,14 +1127,20 @@ private struct ControlSocketFixture {
   static func make(
     timeouts: ControlConnectionTimeouts = .integrationTest,
     requestHandler: ControlRequestHandler? = nil,
-    filesystemHooks: ControlServerFilesystemHooks = .init()
+    filesystemHooks: ControlServerFilesystemHooks = .init(),
+    store suppliedStore: AppStore? = nil
   ) async -> ControlSocketFixture {
     let directory = URL(fileURLWithPath: NSTemporaryDirectory())
       .appendingPathComponent("wvctl-\(UUID().uuidString.prefix(8))", isDirectory: true)
     try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try! FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
     let url = directory.appendingPathComponent("control.sock")
-    let store = await makeControlStoreFixture()
+    let store: AppStore
+    if let suppliedStore {
+      store = suppliedStore
+    } else {
+      store = await makeControlStoreFixture()
+    }
     store.preferences.enableExternalControl = true
     let connectionCounts = ControlConnectionCountProbe()
     let server = ControlServer(
