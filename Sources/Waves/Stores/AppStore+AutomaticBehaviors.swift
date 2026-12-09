@@ -289,6 +289,7 @@ extension AppStore {
         && (!isConferencingActive || sparedAppIDs.contains($0.logicalID))
     }
     for app in resumable {
+      if handCallMuteToSolo(app) { continue }
       let result = await applyAppIntent(
         forAppID: app.logicalID,
         overrides: AppIntentOverrides(isMuted: false, muteSource: .user),

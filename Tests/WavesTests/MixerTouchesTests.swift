@@ -299,6 +299,28 @@ import WavesAudioCore
 }
 
 @MainActor
+@Test func aCallEndingDuringSoloHandsItsMuteToSolo() async throws {
+  let target = soloApp("target", category: .conferencing)
+  let media = soloApp("media")
+  let fixture = makeTransactionFixture(apps: [target, media], device: transactionTestDevice())
+  let store = fixture.store
+
+  await store.applyAutomaticConferencingTransition(isConferencingActive: true)
+  store.toggleSolo(for: try #require(store.session.apps.first { $0.logicalID == target.logicalID }))
+  await settleSolo(store)
+  #expect(muted(store) == ["media"])
+
+  await store.applyAutomaticConferencingTransition(isConferencingActive: false)
+  await settleSolo(store)
+  #expect(muted(store) == ["media"], "solo is still on, so the app must not be heard when the call ends")
+  #expect(store.isSoloMuted(try #require(store.session.apps.first { $0.logicalID == media.logicalID })))
+
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store).isEmpty)
+}
+
+@MainActor
 @Test func soloHoldsThroughAnOutputChangeThatRestoresSavedLevels() async throws {
   let target = soloApp("target")
   let other = soloApp("other")

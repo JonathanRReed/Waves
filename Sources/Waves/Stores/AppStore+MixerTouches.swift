@@ -153,14 +153,31 @@ extension AppStore {
   }
 
   private func soloShouldMute(_ app: AudioApp) -> Bool {
+    !app.isMuted && soloMayHold(app)
+  }
+
+  /// Whether solo keeps this app quiet: not the app being heard, not one the
+  /// user changed during solo, and one Waves can control.
+  private func soloMayHold(_ app: AudioApp) -> Bool {
     guard let solo, app.logicalID != solo.appID,
       !solo.userChangedAppIDs.contains(app.logicalID),
-      !app.isMuted, !isExcluded(app),
+      !isExcluded(app),
       MixerRouteControlPolicy(app: app).allowsAudioControl
     else { return false }
     // An idle app Waves does not route is silent already; muting it would
     // build a route for nothing.
     return app.routingState == .managed || isLive(app)
+  }
+
+  /// When a call ends while solo is on, the call's mute on a media app passes
+  /// to solo instead of lifting, so the app is never heard in between. True
+  /// when solo took it.
+  func handCallMuteToSolo(_ app: AudioApp) -> Bool {
+    guard soloMayHold(app), let index = session.apps.firstIndex(matchingAppKey: app.logicalID)
+    else { return false }
+    session.apps[index].muteSource = .user
+    solo?.mutedAppIDs.insert(app.logicalID)
+    return true
   }
 
   private func soloMute(_ appIDs: [String]) {
