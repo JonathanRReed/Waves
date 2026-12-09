@@ -8,8 +8,8 @@ tags, sign, notarize, or publish releases.
 
 ## Current release boundary
 
-The latest published release is Waves 1.8.0 build 25, published on 2026-11-16
-from signed tag `v1.8.0` at revision `3c24023be3c9ee59b53edd0d492b2d17039d73d4`.
+The latest published release is Waves 1.9.0 build 26, published on 2026-12-09
+from signed tag `v1.9.0` at revision `8777f86a1e66d6ba77625d8eec78465025c42cd3`.
 `release/metadata.json` on this revision still describes it. Whether a version
 is published is decided by its signed `vX.Y.Z` tag, the GitHub release, and the
 Sparkle appcast, never by this document; `script/verify-publication.rb` checks
@@ -98,9 +98,24 @@ sanitizers, stability, local QA, platform coverage, package verification,
 Developer ID signing, notarization, stapling, Gatekeeper, provenance, and
 artifact validation must be recorded against the exact candidate.
 
+For 1.9.0 build 26, Jonathan was told on 2026-12-08 which checks had not been
+run and said on 2026-12-09 to publish if it was ready. Deferred: the macOS 15
+runtime test of the signed build, the hands-on Stream Deck and device matrix,
+and the formal performance comparisons. The Wave Link changes were not run
+against Wave Link. The system output device and volume were left untouched
+during this release, so the 1.8.0 route test, which switches the default
+output, was not repeated. In its place a copy of the signed build and of 1.8.0
+each played quiet test tones into a loopback device, and the level reaching the
+device was checked after level, mute, unmute and quit
+(`dist/release-1.9.0-preparation/loopback-measure.py`, not tracked). The
+security review of the release diff found four medium issues, all mute edge
+cases in the new solo and Forget Saved Level features and confirmed mutes; they
+shipped as known issues and are listed in the release's
+`security-scan-receipt.json`.
+
 ## Publish sequence
 
-This is the order 1.7.4 and 1.8.0 were published in. Each step is detailed below.
+This is the order 1.7.4, 1.8.0 and 1.9.0 were published in. Each step is detailed below.
 
 1. Prepare metadata, `CHANGELOG.md`, the cask template version, and the
    `VERSION` and `BUILD` constants and tracked-deferral assertions in
