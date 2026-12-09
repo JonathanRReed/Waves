@@ -23,8 +23,8 @@ SIDES = ("baseline", "candidate")
 METRICS = {
     "launch_to_usable_s": ("Launch to usable window", "s", "lower",
         "process spawn until a running app's volume slider is in the window's accessibility tree; warm disk cache"),
-    "sound_to_row_s": ("Sound start to row in Live", "s", "lower",
-        "an unmanaged app's first audio buffer until its row is in the Live list's accessibility tree; random 1-9 s phase"),
+    "sound_to_row_s": ("Sound start to row in the playing list", "s", "lower",
+        "an unmanaged app's first audio buffer until its row is in the playing list's (1.8.0: Live) accessibility tree; random 1-9 s phase"),
     "row_reaction_s": ("Sound to row moving (managed app)", "s", "lower",
         "first audio buffer until the first changed frame inside the app's row, from ScreenCaptureKit"),
     "ui_step_to_audio_s": ("Slider step to audio change", "s", "lower",
@@ -225,7 +225,7 @@ class Run:
             for _ in range(events):
                 if not waves.in_front():
                     waves.activate()
-                # The meter's tail and the Live linger last about 4 s.
+                # The meter's tail and the playing-list linger last about 4 s.
                 time.sleep(6)
                 moving = [r for r in watch.rows if r[0] > host_now() - 1.5]
                 if moving:
@@ -245,7 +245,10 @@ class Run:
 
     def sound_to_row(self, side, waves, tone, events):
         slider = f"Volume for {tone.name}"
-        waves.ax("select-row", "Live")
+        try:
+            waves.ax("select-row", "Playing")
+        except lib.ProbeError:
+            waves.ax("select-row", "Live")  # 1.8.0 and earlier
         time.sleep(1.5)
         for _ in range(events):
             waves.ax("wait", "AXSlider", slider, "absent", 40)
@@ -259,7 +262,7 @@ class Run:
                 self.walks.append(reply["walkSeconds"])
                 self.add(side, "sound_to_row_s", reply["t"] - onset)
             else:
-                self.note(side, f"row never appeared in Live: {error.strip()}")
+                self.note(side, f"row never appeared in the playing list: {error.strip()}")
             tone.send("stop", "stopped")
 
     # ---- cost
@@ -476,7 +479,7 @@ def table(results):
     if bundles["baseline"]["configuration"] != bundles["candidate"]["configuration"]:
         lines.append("- **The two bundles were not built the same way; do not compare them.**")
     if results["accessibilityWalkSeconds"]:
-        lines.append("- Launch and Live-row times can read late by up to one accessibility walk "
+        lines.append("- Launch and playing-row times can read late by up to one accessibility walk "
                      f"(median {results['accessibilityWalkSeconds']} s here).")
     lines += ["", "| Metric | Unit | Baseline median (range) | Candidate median (range) | Verdict |",
               "| --- | --- | --- | --- | --- |"]
