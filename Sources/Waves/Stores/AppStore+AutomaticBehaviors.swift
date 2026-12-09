@@ -116,6 +116,7 @@ extension AppStore {
 
   func checkAutoPauseMusic() {
     guard requireAudioRunning() else { return }
+    retryEndedSoloUnmutes()
     syncMicrophoneCallMonitoring()
     // Coalesce overlapping passes (mirroring handleDeviceChange) so two never
     // run at once. Frontmost detection happens inside each pass, so the

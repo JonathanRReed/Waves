@@ -105,14 +105,28 @@ extension AppStore {
   func endSolo() {
     guard let ended = solo else { return }
     solo = nil
+    endedSoloMutedAppIDs.formUnion(ended.mutedAppIDs)
     restoreSoloMutes(ended.mutedAppIDs)
   }
 
-  /// Whether solo holds this app's mute right now.
+  /// Whether solo holds this app's mute right now, including an ended solo
+  /// whose unmute has not landed.
   func isSoloMuted(_ app: AudioApp) -> Bool {
     app.isMuted
-      && solo?.mutedAppIDs.contains(app.logicalID) == true
+      && app.muteSource != .autoConferencing
+      && (solo?.mutedAppIDs.contains(app.logicalID) == true
+        || endedSoloMutedAppIDs.contains(app.logicalID))
       && appIntentCoordinator.ownsAutomaticMute(for: app.logicalID)
+  }
+
+  /// Sends again the unmutes of an ended solo that did not land.
+  func retryEndedSoloUnmutes() {
+    guard !endedSoloMutedAppIDs.isEmpty else { return }
+    endedSoloMutedAppIDs = endedSoloMutedAppIDs.filter { appID in
+      session.apps.first(matchingAppKey: appID).map(isSoloMuted) == true
+    }
+    restoreSoloMutes(
+      endedSoloMutedAppIDs.filter { !appIntentCoordinator.hasTransactionInFlight(for: $0) })
   }
 
   /// A mute Waves made on its own — a call or solo — that must never be saved

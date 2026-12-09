@@ -50,13 +50,13 @@ private struct AppToastBanner: View {
 
       Spacer(minLength: 0)
 
-      if toast.action == .retryProfiles {
-        Button("Retry") {
-          retryProfiles()
+      if let action = toast.action {
+        Button(action.title) {
+          store.performToastAction(toast)
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .accessibilityLabel("Retry saving profiles")
+        .accessibilityLabel(action.accessibilityLabel)
       }
 
       Button {
@@ -105,15 +105,10 @@ private struct AppToastBanner: View {
       store.dismissToast(id: toast.id)
     }
     .accessibilityActions {
-      if toast.action == .retryProfiles {
-        Button("Retry saving profiles") { retryProfiles() }
+      if let action = toast.action {
+        Button(action.accessibilityLabel) { store.performToastAction(toast) }
       }
     }
-  }
-
-  private func retryProfiles() {
-    store.dismissToast(id: toast.id)
-    store.retrySavingProfiles()
   }
 
   private var bannerTransition: AnyTransition {

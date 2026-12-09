@@ -78,8 +78,8 @@ enum MenuBarLayout {
     let budget = all.prefix(maximumVisibleApps)
     var shown = Set(budget.map(\.id))
     // A playing app always gets a row, even when pins fill the budget.
-    if !budget.contains(where: { $0.group == .live }),
-      let playing = all.first(where: { $0.group == .live }),
+    if !budget.contains(where: { isRecentlyLive($0.app) }),
+      let playing = all.first(where: { isRecentlyLive($0.app) }),
       let last = budget.last
     {
       shown.remove(last.id)

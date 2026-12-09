@@ -632,6 +632,19 @@ extension AppStore {
     }
   }
 
+  /// An upgrade can have turned links off, so the first one ignored in a
+  /// session says so and offers to turn them on.
+  func noteURLLinkWhileLinksAreOff() {
+    guard !hasNotedURLLinksOff else { return }
+    hasNotedURLLinksOff = true
+    showToast(
+      title: "Waves links are off",
+      detail: "A waves:// link was ignored.",
+      kind: .warning,
+      action: .turnOnURLLinks
+    )
+  }
+
   func admitURLAutomationInvocation() -> Bool {
     urlInvocationLimiter.allow()
   }

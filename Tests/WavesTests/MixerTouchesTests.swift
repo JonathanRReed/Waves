@@ -336,6 +336,40 @@ import WavesAudioCore
 }
 
 @MainActor
+@Test(arguments: [false, true])
+func aMuteTheUserMakesDuringSoloOrACallSurvivesAVolumeEditThatOvertakesIt(duringCall: Bool) async throws {
+  let target = soloApp("target", category: .conferencing)
+  let other = soloApp("other", volume: 0.5)
+  let fixture = makeTransactionFixture(apps: [target, other], device: transactionTestDevice())
+  let store = fixture.store
+
+  if duringCall {
+    await store.applyAutomaticConferencingTransition(isConferencingActive: true, sparing: [target.logicalID])
+  } else {
+    store.toggleSolo(for: target)
+  }
+  await settleSolo(store)
+  #expect(muted(store) == ["other"])
+
+  await fixture.backend.suspendIntent(callNumber: await fixture.backend.recordedIntents().count + 1)
+  store.setMuted(true, for: try #require(store.session.apps.first { $0.logicalID == other.logicalID }))
+  await fixture.backend.waitUntilFirstIntentIsSuspended()
+  // The user's mute has not landed when they move the slider.
+  store.commitDesiredVolume(0.3, for: try #require(store.session.apps.first { $0.logicalID == other.logicalID }))
+  await fixture.backend.resumeFirstIntent()
+  await settleSolo(store)
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.isMuted == true)
+
+  if duringCall {
+    await store.applyAutomaticConferencingTransition(isConferencingActive: false)
+  } else {
+    store.endSolo()
+  }
+  await settleSolo(store)
+  #expect(muted(store) == ["other"], "the user's own mute must outlast the solo or call")
+}
+
+@MainActor
 @Test func aSoloUnmuteThatFailsStaysSolosSoALaterEditDoesNotSaveIt() async throws {
   let target = soloApp("target")
   let other = soloApp("other", volume: 0.5)
@@ -353,6 +387,26 @@ import WavesAudioCore
   await settleSolo(store)
   #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.isMuted == false)
   #expect(fixture.presetsStore.value.getVolumeSettings(for: other.logicalID, deviceID: transactionTestDevice().id)?.isMuted == false)
+}
+
+@MainActor
+@Test func aSoloUnmuteThatFailsKeepsItsLabelAndIsTriedAgain() async throws {
+  let target = soloApp("target")
+  let other = soloApp("other")
+  let fixture = makeTransactionFixture(apps: [target, other], device: transactionTestDevice())
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  await fixture.backend.failNextIntents(1)
+  store.endSolo()
+  await settleSolo(store)
+  #expect(muted(store) == ["other"], "the unmute did not land")
+  #expect(store.isSoloMuted(try #require(store.session.apps.first { $0.logicalID == other.logicalID })))
+
+  await store.performSilentSessionRefresh()
+  await settleSolo(store)
+  #expect(muted(store).isEmpty)
 }
 
 @MainActor
@@ -377,6 +431,35 @@ import WavesAudioCore
   store.endSolo()
   await settleSolo(store)
   #expect(muted(store).isEmpty, "ending solo must not leave the app silent")
+}
+
+@MainActor
+@Test func aMixSavedDuringSoloRecordsTheMutedAppAsUnmuted() async throws {
+  let target = soloApp("target")
+  // Muted the last time it was saved on another output, playing on this one.
+  let other = soloApp("other", volume: 0.5)
+  let fixture = makeTransactionFixture(
+    apps: [target, other],
+    device: transactionTestDevice(),
+    extraIntents: [other.logicalID: PersistedAppAudioIntent(appID: other.logicalID, desiredVolume: 0.5, isMuted: true)],
+    extraPresets: [other.logicalID: AppVolumeSettings(desiredVolume: 0.5, isMuted: false, volumeBoost: 1)]
+  )
+  let store = fixture.store
+
+  store.toggleSolo(for: target)
+  await settleSolo(store)
+  #expect(muted(store) == ["other"])
+  _ = store.saveProfile(named: "Mix", appIDs: [target.logicalID, other.logicalID], captureLevels: true)
+
+  let saved = try #require(store.profiles.first { $0.name == "Mix" })
+  #expect(saved.entries.first { $0.appID == other.logicalID }?.isMuted == false)
+
+  // A profile that sets only the volume saves the user's mute as off too.
+  store.applyProfile(Profile(name: "Quiet", entries: [ProfileEntry(appID: other.logicalID, desiredVolume: 0.3)]))
+  await settle(store) { $0.appIntentCoordinator.currentProfileTask == nil }
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.desiredVolume == 0.3)
+  #expect(fixture.preferencesStore.value.appAudioIntents[other.logicalID]?.isMuted == false)
+  #expect(store.mixRestorePoint?.entries.first { $0.appID == other.logicalID }?.isMuted == false)
 }
 
 @MainActor

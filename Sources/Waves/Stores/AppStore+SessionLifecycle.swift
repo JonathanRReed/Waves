@@ -300,6 +300,7 @@ extension AppStore {
     microphoneActivityMonitor.stop()
     let soloMutedAppIDs = session.apps.filter(isSoloMuted).map(\.logicalID)
     solo = nil
+    endedSoloMutedAppIDs = []
     let microphoneCallEndHoldTask = microphoneCall.endHoldTask
     microphoneCall = MicrophoneCallState()
 

@@ -120,6 +120,8 @@ final class AppStore {
   /// Menu bar rows as they stood when a volume gesture began.
   var heldMenuBarAppList: MenuBarAppListSnapshot?
   var solo: SoloSession?
+  /// Apps an ended solo muted, until their unmute lands.
+  var endedSoloMutedAppIDs: Set<String> = []
   /// Unmanaged apps whose first user adjustment is building a route, keyed to
   /// the transaction generation that started it.
   var connectingGenerations: [String: UInt64] = [:]
@@ -134,6 +136,7 @@ final class AppStore {
   let guidedMixerTourCoordinator = GuidedMixerTourCoordinator()
   let automationParser = AutomationCommandParser()
   let urlInvocationLimiter = URLInvocationLimiter()
+  @ObservationIgnored var hasNotedURLLinksOff = false
   let persistenceCoordinator: AppStorePersistenceCoordinator
   let deviceChangeSuppression: DeviceChangeSuppressionCoordinator
   let logger = Logger(subsystem: "com.jonathanreed.Waves", category: "AppStore")
@@ -709,7 +712,8 @@ final class AppStore {
       audioComponentInstalled: onboarding.audioComponentInstalled,
       outputDeviceVisible: onboarding.outputDeviceVisible,
       routeHealthReady: onboarding.routeHealthReady,
-      isAudioRunning: isAudioRunning
+      isAudioRunning: isAudioRunning,
+      startupFailure: privacySetupError
     )
   }
 
@@ -1017,6 +1021,7 @@ final class AppStore {
       waveLinkBridge: waveLinkBridgeStatus,
       persistenceFailureCount: persistenceFailureCount,
       lastPersistenceError: lastPersistenceError,
+      recoveredStoreFiles: recoveredStoreFiles,
       shutdownResult: shutdownResult,
       previousShutdown: previousShutdownReport,
       callDetection: callDetectionDiagnostics,
@@ -1906,6 +1911,20 @@ final class AppStore {
     toastDismissals[id]?.cancel()
     toastDismissals.removeValue(forKey: id)
     toasts.removeAll { $0.id == id }
+  }
+
+  func performToastAction(_ toast: AppToast) {
+    dismissToast(id: toast.id)
+    switch toast.action {
+    case .retryProfiles:
+      retrySavingProfiles()
+    case .turnOnURLLinks:
+      preferences.enableURLScheme = true
+      preferences.urlSchemeAutomationAcknowledged = true
+      persistPreferences()
+    case nil:
+      break
+    }
   }
 
   /// Hold a toast open while the pointer is over it. Extends (rather than cancels)

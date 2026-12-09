@@ -81,6 +81,7 @@ final class URLInvocationLimiter {
 @MainActor
 struct URLAutomationRouter {
   let isEnabled: () -> Bool
+  let reportDisabled: () -> Void
   let admitInvocation: () -> Bool
   let isAudioRunning: () -> Bool
   let parse: (String) -> URL?
@@ -90,6 +91,7 @@ struct URLAutomationRouter {
 
   init(
     isEnabled: @escaping () -> Bool,
+    reportDisabled: @escaping () -> Void = {},
     admitInvocation: @escaping () -> Bool = { true },
     isAudioRunning: @escaping () -> Bool,
     parse: @escaping (String) -> URL?,
@@ -98,6 +100,7 @@ struct URLAutomationRouter {
     perform: @escaping (URL) -> Void
   ) {
     self.isEnabled = isEnabled
+    self.reportDisabled = reportDisabled
     self.admitInvocation = admitInvocation
     self.isAudioRunning = isAudioRunning
     self.parse = parse
@@ -107,7 +110,10 @@ struct URLAutomationRouter {
   }
 
   func handle(rawURLString: String) {
-    guard isEnabled() else { return }
+    guard isEnabled() else {
+      reportDisabled()
+      return
+    }
     guard admitInvocation() else { return }
     // RFC 3986 specifies URL schemes are case-insensitive.
     guard let url = parse(rawURLString), url.scheme?.lowercased() == "waves" else { return }

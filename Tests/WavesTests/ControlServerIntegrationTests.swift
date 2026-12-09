@@ -182,8 +182,10 @@ func unsubscribingRearmsTheRealSocketIdleTimeout() async throws {
   var setupCount = 0
   var presentationCount = 0
   var mutationCount = 0
+  var disabledNoticeCount = 0
   let router = URLAutomationRouter(
     isEnabled: { false },
+    reportDisabled: { disabledNoticeCount += 1 },
     isAudioRunning: { false },
     parse: { _ in
       parseCount += 1; return URL(string: "waves://refresh")
@@ -198,6 +200,24 @@ func unsubscribingRearmsTheRealSocketIdleTimeout() async throws {
   #expect(setupCount == 0)
   #expect(presentationCount == 0)
   #expect(mutationCount == 0)
+  #expect(disabledNoticeCount == 1)
+}
+
+@MainActor
+@Test func aLinkWhileLinksAreOffSaysSoOnceWithAWayToTurnThemOn() async throws {
+  let fixture = makeTransactionFixture(apps: [], device: transactionTestDevice())
+  let store = fixture.store
+  #expect(!store.preferences.enableURLScheme)
+
+  store.noteURLLinkWhileLinksAreOff()
+  store.noteURLLinkWhileLinksAreOff()
+  let notices = store.toasts.filter { $0.action == .turnOnURLLinks }
+  #expect(notices.count == 1)
+
+  store.performToastAction(try #require(notices.first))
+  await store.drainPersistenceTasks()
+  #expect(fixture.preferencesStore.value.enableURLScheme)
+  #expect(!store.toasts.contains { $0.action == .turnOnURLLinks })
 }
 
 @MainActor

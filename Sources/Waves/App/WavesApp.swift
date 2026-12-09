@@ -562,6 +562,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     guard let store else { return }
     URLAutomationRouter(
       isEnabled: { store.preferences.enableURLScheme },
+      reportDisabled: { store.noteURLLinkWhileLinksAreOff() },
       admitInvocation: { store.admitURLAutomationInvocation() },
       isAudioRunning: { store.isAudioRunning },
       parse: WavesURLPolicy.parse,

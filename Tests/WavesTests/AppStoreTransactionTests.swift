@@ -3976,7 +3976,8 @@ actor TransactionBackend: AudioControlBackend {
         continue
       }
 
-      if latestGenerationByAppID[entry.appID].map({ $0 > generation }) == true {
+      // Like the real backend, a cancelled batch stops changing apps.
+      if Task.isCancelled || latestGenerationByAppID[entry.appID].map({ $0 > generation }) == true {
         rows.append(
           ProfileRowApplyResult(
             entryIndex: entryIndex,

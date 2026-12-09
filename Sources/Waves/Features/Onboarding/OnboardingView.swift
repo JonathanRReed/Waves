@@ -85,9 +85,7 @@ struct OnboardingView: View {
   }
 
   private var facts: GuidedSetupFacts {
-    var facts = store.guidedSetupFacts
-    facts.startupFailure = store.privacySetupError
-    return facts
+    store.guidedSetupFacts
   }
 
   private var actions: GuidedSetupActions {

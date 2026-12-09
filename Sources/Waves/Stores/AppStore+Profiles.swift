@@ -670,9 +670,8 @@ extension AppStore {
     case .applied, .noChange:
       guard let app = row.resultingApp else { return nil }
       // The backend's resulting app is the confirmed complete state used to fill
-      // fields the source row omitted. The sole exception is an automatic
-      // conferencing mute: a volume/boost-only profile must never make that
-      // transient mute durable.
+      // fields the source row omitted. The sole exception is a call or solo
+      // mute: a volume/boost-only profile must never make it durable.
       let isAutomaticMute =
         entry.isMuted == nil
         && session.apps.first(matchingAppKey: entry.appID).map(isAutomaticMute) == true
@@ -680,7 +679,7 @@ extension AppStore {
       return PersistedAppAudioIntent(
         appID: entry.appID,
         desiredVolume: app.desiredVolume,
-        isMuted: isAutomaticMute ? (existing?.isMuted ?? false) : app.isMuted,
+        isMuted: !isAutomaticMute && app.isMuted,
         volumeBoost: app.volumeBoost,
         equalizerSettings: restoredEqualizer ?? existingEqualizer,
         targetDeviceUID: app.targetDeviceUID
@@ -948,15 +947,13 @@ extension AppStore {
     return visibleApps.filter { ids.contains($0.logicalID) }
   }
 
-  /// The mute the user chose for `app`, with an automatic conferencing mute set
-  /// aside.
+  /// The mute the user chose for `app`, with a call or solo mute set aside.
   ///
-  /// An automatic mute is session-only. A capture that copied `app.isMuted`
-  /// while a call had media muted would save that mute into a profile or a
-  /// restore point, and applying either later would mute the app for good.
+  /// Those mutes are session-only and made only on an app that was playing, so
+  /// under one the user's mute is off. Saving it into a profile or a restore
+  /// point would mute the app for good when either is applied.
   func userMute(for app: AudioApp) -> Bool {
-    guard isAutomaticMute(app) else { return app.isMuted }
-    return preferences.appAudioIntents[app.logicalID]?.isMuted ?? false
+    app.isMuted && !isAutomaticMute(app)
   }
 
   // MARK: - Mix restore point ("Reset Mix")
